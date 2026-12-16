@@ -112,11 +112,16 @@ namespace WinTrace
             // The step that covers most of the child (clocks of other tools round to the millisecond, so the child may
             // seem to start just before the step that ran it); the innermost of steps that cover about as much.
             double Overlap(TraceEvent e) =>
-                Math.Round(((e.Start.AddMilliseconds(e.DurationMs) < end ? e.Start.AddMilliseconds(e.DurationMs) : end)
-                            - (e.Start > start ? e.Start : start)).TotalMilliseconds);
-            return steps.Where(e => Overlap(e) > 0).OrderByDescending(Overlap).ThenByDescending(e => e.Start).ThenByDescending(e => e.Seq).FirstOrDefault()
-                ?? steps.Where(e => e.Start <= start && e.Start.AddMilliseconds(e.DurationMs) >= start)
-                    .OrderByDescending(e => e.Start).ThenByDescending(e => e.Seq).FirstOrDefault();
+                ((e.Start.AddMilliseconds(e.DurationMs) < end ? e.Start.AddMilliseconds(e.DurationMs) : end)
+                 - (e.Start > start ? e.Start : start)).TotalMilliseconds;
+            // A step's recorded end (start + duration) can fall a little before the end of its body: its duration
+            // leaves out the screenshot and call-site capture at its start. So a short child at the very end of a
+            // step is matched with that margin when nothing covers it.
+            bool Covers(TraceEvent e, double slackMs) =>
+                e.Start <= start && e.Start.AddMilliseconds(e.DurationMs + (e.CaptureMs ?? 0) + slackMs) >= start;
+            return steps.Where(e => Overlap(e) > 0).OrderByDescending(e => Math.Round(Overlap(e))).ThenByDescending(e => e.Start).ThenByDescending(e => e.Seq).FirstOrDefault()
+                ?? steps.Where(e => Covers(e, 0)).OrderByDescending(e => e.Start).ThenByDescending(e => e.Seq).FirstOrDefault()
+                ?? steps.Where(e => Covers(e, 50)).OrderByDescending(e => e.Start).ThenByDescending(e => e.Seq).FirstOrDefault();
         }
 
         /// <summary>

@@ -356,4 +356,22 @@ public class ChildTraceTests
         Assert.Equal(0, rec.ImportChildTraces(dir));
         Assert.Empty(rec.GetMetadata().Children);
     }
+
+    [Fact]
+    public void A_short_child_at_the_end_of_a_step_joins_that_step_though_its_recorded_end_is_earlier()
+    {
+        var t0 = DateTimeOffset.UtcNow;
+        var parent = new LoadedTrace { Meta = new TraceMetadata { Title = "parent", Started = t0 } };
+        parent.Events.Add(new TraceEvent { Seq = 1, Name = "before", Start = t0, DurationMs = 10 });
+        // Its body ran until about +40 ms, but the duration leaves out the capture at its start.
+        parent.Events.Add(new TraceEvent { Seq = 2, Name = "run billing", Start = t0.AddMilliseconds(20), DurationMs = 15, CaptureMs = 3 });
+        parent.Events.Add(new TraceEvent { Seq = 3, Name = "after", Start = t0.AddMilliseconds(80), DurationMs = 10 });
+        var child = new LoadedTrace { Meta = new TraceMetadata { Title = "Create invoice", Component = "Billing", Started = t0 } };
+        child.Events.Add(new TraceEvent { Seq = 1, Name = "click", Start = t0.AddMilliseconds(40), DurationMs = 0.02, Kind = "error" });
+
+        var reference = ChildTraces.Merge(parent, child);
+
+        Assert.Equal(parent.Events.Single(e => e.Name == "run billing").Seq, reference.ParentSeq);
+        Assert.Equal(reference.ParentSeq, parent.Events.Single(e => e.Name == "click").ParentSeq);
+    }
 }
