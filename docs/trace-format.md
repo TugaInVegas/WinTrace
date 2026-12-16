@@ -48,7 +48,7 @@ trace.zip
 | `location` | string? | Source location that issued the call: for WinTrace steps, the user frames innermost first (`UiHelpers.cs:120 ← CustomerTests.cs:42`); for web steps, Playwright's call site. |
 | `causeSeq` | int? | The step failed because a nested step (`seq` = this value) failed with the same exception; it shares that step's capture and is not a separate failure. |
 | `captureMs`, `snapshotMs` | number? | Time spent on screenshots and UI tree for this step, and the UI tree part of it. Not included in `durationMs`. |
-| `diagnostics` | object? | What was observed around the step: `screen` (`unchanged`/`changed`), `appResponding` (`yes`/`no`), `appCpu` (e.g. `93%`), `appRunning`, and keys added by custom sources. |
+| `diagnostics` | object? | What was observed around the step: `screen` (`unchanged`/`changed`), `appResponding` (`yes`/`no`), `appCpu` (per core: `100%` = one core busy, e.g. `93%`), `appRunning`, and keys added by custom sources. |
 | `minor` | bool? | Low-signal step: a `Capture.None` probe or a Playwright internal query (`isVisible`, `queryCount`, ...). Viewers may hide it unless the test failed in it. |
 
 UI trees captured by `AppiumTraceSource` can contain `ProcessWindow` elements at the root: other visible top-level

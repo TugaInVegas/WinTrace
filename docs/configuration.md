@@ -92,6 +92,15 @@ rec.Step("submit form", "toolbar/Submit", Capture.Full, () => Submit());        
 `Capture.None` steps are also marked *minor*: when one throws and the test handles it (a probe that missed), the
 viewer's **Hide noise** button hides it, and the `.md` lists it as *missed (recovered)* rather than as the failure.
 
+**Async code.** `Step` waits for nothing, so an `async` body recorded with it ends at its first `await`: use
+`StepAsync`, which records the awaited duration and any exception (and logs a hint when a `Step` body returns a
+`Task`):
+
+```csharp
+await rec.StepAsync("load orders", "grid/Orders", () => page.LoadOrdersAsync());
+var count = await rec.StepAsync("count rows", null, Capture.None, () => page.CountRowsAsync());
+```
+
 For cheap markers, `rec.Log("message")` records a line on the timeline, and
 `rec.Log("message", screenshot: true)` adds one screenshot.
 
@@ -102,9 +111,11 @@ taking another screenshot or UI tree.
 ## Recording from static helpers
 
 While a test runs, `TraceRecorder.Current` is its recorder (it is `null` outside a traced test). Use it from
-static helpers instead of passing the recorder around. It is a plain static, so it assumes **one traced test at a
-time**, which is the case for desktop UI tests sharing one desktop. If tests run in parallel (for example web-only
-tests importing Playwright traces), do not use `Current`: pass `session.Recorder` explicitly in those tests.
+static helpers instead of passing the recorder around. It flows with the test's async context, so tests that run
+in parallel (for example web-only tests importing Playwright traces) each see their own recorder. Code that runs
+outside that context (a thread started before the session, a timer callback) sees the most recently started
+session, as before 0.9.0, so pass `session.Recorder` explicitly there. Desktop UI tests sharing one desktop
+should still run one at a time.
 
 With `WinTrace.Appium`, drop-in extensions record on `TraceRecorder.Current` and just run the call outside a
 traced test:
@@ -165,7 +176,7 @@ records what was observed around it, in `diagnostics`:
 |---|---|---|
 | `screen` | Core | `unchanged` when the screenshot after the step equals the one before it, `changed` otherwise. An action step that left the screen unchanged, followed by a failure, probably did not take effect. |
 | `appResponding` | `AppiumTraceSource` | `no` when Windows considered the app window hung (`IsHungAppWindow`) at the end of the step. |
-| `appCpu` | `AppiumTraceSource` | CPU the app process used during the step, relative to all cores (e.g. `93%`). |
+| `appCpu` | `AppiumTraceSource` | CPU the app process used during the step, per core: `100%` is one core fully busy (a busy UI thread), so a multi-threaded app can read `250%`. Before 0.9.0 it was divided by the number of cores. |
 | `appRunning` | `AppiumTraceSource` | `no` when the app process exited during the step. |
 
 The viewer marks *not responding* steps and a *no visible change* step right before a failure; the `.md` and

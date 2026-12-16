@@ -33,7 +33,7 @@ It groups failures by cause and marks each one new, recurring or intermittent; w
 
 | Evidence | Likely cause | Fix |
 |---|---|---|
-| Similar element with a high score (≥ 80%) | Typo or renamed AutomationId/Name | Use the suggested locator. |
+| Similar element with a high score (≥ 80%) | Typo or renamed AutomationId/Name | Use the suggested locator. If it says "matches N elements", scope it to a parent instead. |
 | No similar element, UI tree present | Element not there yet, or in another window/dialog | Add an explicit wait for it; attach to the right window. |
 | "Test failed outside the recorded steps" | Assertion or code outside any step | Read the failure message; the screenshot shows the state before it. |
 | `failed in nested step #N` | The failure happened inside a nested step | Read step #N: its error, stack trace and capture. |

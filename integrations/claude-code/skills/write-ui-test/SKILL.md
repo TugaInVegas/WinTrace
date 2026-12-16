@@ -43,6 +43,7 @@ Scope searches to a container element when names repeat.
 - Use explicit waits for elements that appear after an action; no fixed sleeps.
 - Pass sensitive values with `sensitive: true`, or targets that contain "password".
 - Frequent probes and polls that may miss: `Step(..., Capture.None, ...)` so misses stay cheap.
+- Async bodies: `await StepAsync(...)`, since `Step` does not wait for a `Task` and would record it as instant.
 
 ## 4. Verify
 

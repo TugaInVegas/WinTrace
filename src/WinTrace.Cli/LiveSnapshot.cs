@@ -176,8 +176,8 @@ namespace WinTrace.Cli
             bool Has(string? v) => v != null && v.IndexOf(text, StringComparison.OrdinalIgnoreCase) >= 0;
             bool Is(string? v) => v != null && string.Equals(v, text, StringComparison.OrdinalIgnoreCase);
             var direct = all.Where(e => Has(e.Name) || Has(e.AutomationId) || Has(e.ClassName))
-                .Select(e => new SimilarElement { Element = e, Score = Is(e.Name) || Is(e.AutomationId) ? 1.0 : 0.95 });
-            var similar = TraceAnalysis.FindSimilar(source, text, max);
+                .Select(e => new SimilarElement { Element = e, Score = Is(e.Name) || Is(e.AutomationId) ? 1.0 : 0.95, Locator = TraceAnalysis.SuggestLocator(e, all) });
+            var similar = TraceAnalysis.FindSimilar(all, text, max);
             return direct.Concat(similar)
                 .GroupBy(s => s.Element)
                 .Select(g => g.OrderByDescending(s => s.Score).First())

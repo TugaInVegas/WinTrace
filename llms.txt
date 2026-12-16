@@ -14,6 +14,8 @@ Facts an agent needs:
 - Only explicit steps are recorded. Wrap the project's central interaction helpers or page-object methods, or use the
   drop-in Appium extensions `ClickTraced`, `SendKeysTraced`, `FindElementTraced` (record on `TraceRecorder.Current`).
 - Use `Step(name, target, Capture.None, ...)` for frequent probes/polls; pass the real test outcome to `Finish`.
+- Use `await StepAsync(name, target, async () => ...)` for async bodies: `Step` does not wait for a `Task`.
+- `--json` output has `schemaVersion` (docs/json-output.md); suggested locators carry `locatorUnique` / `locatorMatches`.
 - Traces are saved only for failed tests, to `TestResults/WinTrace/<test>_<time>_failed.zip` (+ `.html`).
 - Keep `TraceOptions.Snapshots = SnapshotMode.OnError` (default): UI tree capture can take tens of seconds.
 - Each failed trace has a `.md` report and the failure screenshot next to it: read those first.
@@ -32,7 +34,7 @@ Facts an agent needs:
   (or `TraceSession.RecoverAbandoned(folder)` in assembly setup) turns it into `*_aborted.zip`; `wintrace tail <folder> --follow`
   shows the running test's current step.
 - `session.Recorder.SetContext(key, value)` records test data (environment, record ids) in the trace, `.md` and run report.
-- Steps carry `diagnostics`: `appResponding: no` / high `appCpu` = app busy (wait for it), `screen: unchanged` on the
+- Steps carry `diagnostics`: `appResponding: no` / high `appCpu` (per core, ~100% = one core busy) = app busy (wait for it), `screen: unchanged` on the
   action before a failure = the action did not take effect. UI trees include `ProcessWindow` elements: the app's other
   open windows (popups, dropdowns).
 - `SavePassedSummary = true` writes a light `*_passed.zip` for passed tests; `wintrace report --history` then shows the

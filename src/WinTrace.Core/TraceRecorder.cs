@@ -22,6 +22,9 @@ namespace WinTrace
         };
 
         static volatile TraceRecorder? _current;
+        // Per test flow (parallel tests each see their own recorder); _current is the fallback for frameworks that do not
+        // flow setup's execution context into the test method.
+        static readonly System.Threading.AsyncLocal<TraceRecorder?> _flowCurrent = new System.Threading.AsyncLocal<TraceRecorder?>();
 
         readonly object _gate = new object();
         readonly TraceOptions _options;
@@ -55,10 +58,22 @@ namespace WinTrace
 
         /// <summary>
         /// The recorder of the running test, set by <see cref="TraceSession"/> (null outside a traced test), so static
-        /// helpers can record steps without passing the recorder around. Assumes one traced test at a time, which is
-        /// the case for desktop UI tests sharing one desktop.
+        /// helpers can record steps without passing the recorder around. It follows the test's async flow, so tests
+        /// running in parallel each get their own recorder; where the framework does not carry the setup's context into
+        /// the test, it falls back to the recorder set last.
         /// </summary>
-        public static TraceRecorder? Current { get => _current; set => _current = value; }
+        public static TraceRecorder? Current
+        {
+            get => _flowCurrent.Value ?? _current;
+            set { _flowCurrent.Value = value; _current = value; }
+        }
+
+        /// <summary>Stops <paramref name="recorder"/> being <see cref="Current"/>, leaving another test's recorder in place.</summary>
+        internal static void ClearCurrent(TraceRecorder recorder)
+        {
+            if (_flowCurrent.Value == recorder) _flowCurrent.Value = null;
+            if (_current == recorder) _current = null;
+        }
 
         public bool HasErrors { get { lock (_gate) return _events.Any(e => e.Kind == "error"); } }
 
@@ -200,6 +215,57 @@ namespace WinTrace
         /// <summary>Run <paramref name="body"/> as a traced step, choosing what to capture for this step only.</summary>
         public T Step<T>(string name, string? target, Capture capture, Func<T> body, IDictionary<string, string>? parameters = null)
         {
+            var step = BeginStep(name, target, capture, parameters);
+            T result;
+            try { result = body(); }
+            catch (Exception ex) { CompleteStep(step, ex); throw; }
+            CompleteStep(step, null);
+            if (result is Task)
+                Log($"step \"{name}\" returned a Task without waiting for it, so its duration and errors were not recorded: use StepAsync");
+            return result;
+        }
+
+        /// <summary>
+        /// Run asynchronous <paramref name="body"/> as a traced step: the step lasts until the task completes, and an
+        /// exception it throws is recorded and rethrown. Use it for awaited calls (Playwright, async page objects);
+        /// <c>Step(..., () =&gt; SomethingAsync())</c> would only record the start of the call.
+        /// </summary>
+        public Task StepAsync(string name, string? target, Func<Task> body, IDictionary<string, string>? parameters = null) =>
+            StepAsync(name, target, Capture.Default, body, parameters);
+
+        /// <summary>Like <see cref="StepAsync(string, string, Func{Task}, IDictionary{string, string})"/>, choosing what to capture.</summary>
+        public Task StepAsync(string name, string? target, Capture capture, Func<Task> body, IDictionary<string, string>? parameters = null) =>
+            StepAsync<object?>(name, target, capture, async () => { await body().ConfigureAwait(false); return null; }, parameters);
+
+        /// <summary>Like <see cref="StepAsync(string, string, Func{Task}, IDictionary{string, string})"/>, returning the task's result.</summary>
+        public Task<T> StepAsync<T>(string name, string? target, Func<Task<T>> body, IDictionary<string, string>? parameters = null) =>
+            StepAsync(name, target, Capture.Default, body, parameters);
+
+        /// <summary>Like <see cref="StepAsync{T}(string, string, Func{Task{T}}, IDictionary{string, string})"/>, choosing what to capture.</summary>
+        public async Task<T> StepAsync<T>(string name, string? target, Capture capture, Func<Task<T>> body, IDictionary<string, string>? parameters = null)
+        {
+            // Begun synchronously, so the call site is still the caller's stack.
+            var step = BeginStep(name, target, capture, parameters);
+            T result;
+            try { result = await body().ConfigureAwait(false); }
+            catch (Exception ex) { CompleteStep(step, ex); throw; }
+            CompleteStep(step, null);
+            return result;
+        }
+
+        sealed class RunningStep
+        {
+            public TraceEvent Event = null!;
+            public Capture Capture;
+            public Stopwatch CaptureTime = new Stopwatch();
+            public Stopwatch Duration = null!;
+            public string? ScreenBefore;
+            public IStepDiagnostics? Diagnostics;
+            public object? DiagState;
+        }
+
+        RunningStep BeginStep(string name, string? target, Capture capture, IDictionary<string, string>? parameters)
+        {
             var ev = new TraceEvent { Name = name, Target = target, Start = DateTimeOffset.UtcNow, Minor = capture == Capture.None ? true : (bool?)null };
             lock (_gate) { ev.Seq = ++_seq; ev.Group = CurrentGroup(); _live?.WriteCurrent(ev); }
             if (_options.CaptureCallSite) ev.Location = CallSite.Describe(_options.CallSiteDepth, _options.CallSiteSkip);
@@ -210,30 +276,32 @@ namespace WinTrace
                     ev.Params[kv.Key] = sensitiveTarget || IsSensitive(kv.Key) ? "***" : kv.Value;
             }
 
-            var captureTime = new Stopwatch();
+            var step = new RunningStep { Event = ev, Capture = capture };
             if (capture != Capture.None && _options.ScreenshotBefore)
             {
-                captureTime.Start();
+                step.CaptureTime.Start();
                 ev.ScreenshotBefore = TryScreenshot();
-                captureTime.Stop();
+                step.CaptureTime.Stop();
             }
 
             // The screen before the step: this step's own screenshot, or the last one taken (to tell "nothing changed").
-            string? screenBefore;
-            lock (_gate) screenBefore = ev.ScreenshotBefore ?? _lastScreenshot;
-            var diagnostics = _source as IStepDiagnostics;
-            object? diagState = null;
-            if (diagnostics != null && capture != Capture.None)
-                try { diagState = diagnostics.BeginStep(); } catch (Exception ex) when (!(ex is OutOfMemoryException)) { diagnostics = null; }
+            lock (_gate) step.ScreenBefore = ev.ScreenshotBefore ?? _lastScreenshot;
+            step.Diagnostics = _source as IStepDiagnostics;
+            if (step.Diagnostics != null && capture != Capture.None)
+                try { step.DiagState = step.Diagnostics.BeginStep(); } catch (Exception ex) when (!(ex is OutOfMemoryException)) { step.Diagnostics = null; }
+            else step.Diagnostics = null;
+            step.Duration = Stopwatch.StartNew();
+            return step;
+        }
 
+        void CompleteStep(RunningStep step, Exception? ex)
+        {
+            step.Duration.Stop();
+            var ev = step.Event;
+            var capture = step.Capture;
             Exception? firstFailure = null, takeOver = null;
             var alreadyCaptured = false;
-            var sw = Stopwatch.StartNew();
-            try
-            {
-                return body();
-            }
-            catch (Exception ex)
+            if (ex != null)
             {
                 ev.Kind = "error";
                 ev.Error = ex.GetType().Name + ": " + ex.Message;
@@ -256,53 +324,50 @@ namespace WinTrace
                     ev.ErrorDetail = ex.ToString();
                     firstFailure = ex;
                 }
-                throw;
             }
-            finally
+
+            ev.DurationMs = step.Duration.Elapsed.TotalMilliseconds;
+            if (step.Diagnostics != null)
+                try
+                {
+                    if (step.Diagnostics.EndStep(step.DiagState) is IDictionary<string, string> d && d.Count > 0)
+                        foreach (var kv in d) (ev.Diagnostics ??= new Dictionary<string, string>())[kv.Key] = kv.Value;
+                }
+                catch (Exception e) when (!(e is OutOfMemoryException)) { }
+            var captureTime = step.CaptureTime;
+            if (!alreadyCaptured && capture != Capture.None)
             {
-                sw.Stop();
-                ev.DurationMs = sw.Elapsed.TotalMilliseconds;
-                if (diagnostics != null)
-                    try
-                    {
-                        if (diagnostics.EndStep(diagState) is IDictionary<string, string> d && d.Count > 0)
-                            foreach (var kv in d) (ev.Diagnostics ??= new Dictionary<string, string>())[kv.Key] = kv.Value;
-                    }
-                    catch (Exception ex) when (!(ex is OutOfMemoryException)) { }
-                if (!alreadyCaptured && capture != Capture.None)
+                captureTime.Start();
+                ev.ScreenshotAfter = TryScreenshot();
+                if (ev.ScreenshotAfter != null && step.ScreenBefore != null)
+                    (ev.Diagnostics ??= new Dictionary<string, string>())["screen"] = ev.ScreenshotAfter == step.ScreenBefore ? "unchanged" : "changed";
+                var wantSnapshot = capture == Capture.Full
+                    || (capture == Capture.Default && (_options.Snapshots == SnapshotMode.Always
+                        || (_options.Snapshots == SnapshotMode.OnError && ev.Kind == "error")));
+                if (wantSnapshot)
                 {
-                    captureTime.Start();
-                    ev.ScreenshotAfter = TryScreenshot();
-                    if (ev.ScreenshotAfter != null && screenBefore != null)
-                        (ev.Diagnostics ??= new Dictionary<string, string>())["screen"] = ev.ScreenshotAfter == screenBefore ? "unchanged" : "changed";
-                    var wantSnapshot = capture == Capture.Full
-                        || (capture == Capture.Default && (_options.Snapshots == SnapshotMode.Always
-                            || (_options.Snapshots == SnapshotMode.OnError && ev.Kind == "error")));
-                    if (wantSnapshot)
-                    {
-                        var snap = Stopwatch.StartNew();
-                        ev.Snapshot = TrySnapshot();
-                        ev.SnapshotMs = snap.Elapsed.TotalMilliseconds;
-                    }
-                    captureTime.Stop();
+                    var snap = Stopwatch.StartNew();
+                    ev.Snapshot = TrySnapshot();
+                    ev.SnapshotMs = snap.Elapsed.TotalMilliseconds;
                 }
-                if (captureTime.ElapsedTicks > 0) ev.CaptureMs = captureTime.Elapsed.TotalMilliseconds;
-                var registered = firstFailure ?? takeOver;
-                if (registered != null)
-                {
-                    var hasCapture = ev.ScreenshotAfter != null || ev.Snapshot != null;
-                    lock (_gate)
-                    {
-                        _captured.Remove(registered);
-                        _captured.Add(registered, new CapturedFailure(ev.Seq, ev.ScreenshotAfter, hasCapture));
-                    }
-                }
+                captureTime.Stop();
+            }
+            if (captureTime.ElapsedTicks > 0) ev.CaptureMs = captureTime.Elapsed.TotalMilliseconds;
+            var registered = firstFailure ?? takeOver;
+            if (registered != null)
+            {
+                var hasCapture = ev.ScreenshotAfter != null || ev.Snapshot != null;
                 lock (_gate)
                 {
-                    _events.Add(ev);
-                    _live?.AppendEvent(ev);
-                    _live?.ClearCurrent();
+                    _captured.Remove(registered);
+                    _captured.Add(registered, new CapturedFailure(ev.Seq, ev.ScreenshotAfter, hasCapture));
                 }
+            }
+            lock (_gate)
+            {
+                _events.Add(ev);
+                _live?.AppendEvent(ev);
+                _live?.ClearCurrent();
             }
         }
 

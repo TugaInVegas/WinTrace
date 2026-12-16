@@ -18,7 +18,7 @@ namespace WinTrace
     /// </summary>
     public sealed class TraceSession
     {
-        readonly string _name;
+        string _name;
         readonly string _stamp;
 
         /// <summary>
@@ -46,6 +46,17 @@ namespace WinTrace
                 catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is System.Text.Json.JsonException || ex is InvalidDataException) { }
             return written;
         }
+        // Stems handed out in this process, so concurrent sessions that have not written anything yet still get different names.
+        static readonly HashSet<string> Claimed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        bool NameTaken()
+        {
+            var stem = Path.Combine(Path.GetFullPath(OutputDir), $"{_name}_{_stamp}");
+            lock (Claimed) if (Claimed.Contains(stem)) return true;
+            return Directory.Exists(LiveDirectory)
+                || new[] { ".zip", "_failed.zip", "_passed.zip", "_aborted.zip" }.Any(x => File.Exists(stem + x));
+        }
+
         FfmpegScreenRecorder? _video;
         string? _videoPath;
 
@@ -58,6 +69,13 @@ namespace WinTrace
             Recorder = new TraceRecorder(source, options);
             TraceRecorder.Current = Recorder;
             _stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
+            // Two sessions of one test in the same second (data rows, retries) must not share files: number the later ones.
+            var baseName = _name;
+            lock (Claimed)
+            {
+                for (var n = 2; n < 1000 && NameTaken(); n++) _name = baseName + "-" + n;
+                Claimed.Add(Path.Combine(Path.GetFullPath(OutputDir), $"{_name}_{_stamp}"));
+            }
             if (LiveRecordingDefault) Recorder.WriteLiveTo(LiveDirectory);
         }
 
@@ -98,7 +116,7 @@ namespace WinTrace
         public void StartVideo(string ffmpegPath = "ffmpeg", int fps = 10)
         {
             if (_video != null) return;
-            _videoPath = Path.Combine(OutputDir, $"{_name}_{DateTime.Now:yyyyMMdd_HHmmss}.mp4");
+            _videoPath = Path.Combine(OutputDir, $"{_name}_{_stamp}.mp4");
             _video = FfmpegScreenRecorder.Start(_videoPath, ffmpegPath, fps);
         }
 
@@ -114,7 +132,7 @@ namespace WinTrace
         /// </summary>
         public IReadOnlyList<string> Finish(bool testFailed, Action<string>? attach, string? failureMessage)
         {
-            if (TraceRecorder.Current == Recorder) TraceRecorder.Current = null;
+            TraceRecorder.ClearCurrent(Recorder);
             Recorder.SetOutcome(testFailed, testFailed ? failureMessage : null);
             var failed = testFailed;
             if (_video != null)

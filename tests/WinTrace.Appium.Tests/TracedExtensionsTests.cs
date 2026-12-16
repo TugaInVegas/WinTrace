@@ -112,10 +112,12 @@ public class ProcessWindowsTests
     }
 
     [Fact]
-    public void Cpu_percent_is_relative_to_all_cores_and_clamped()
+    public void Cpu_percent_is_per_core_and_clamped_to_all_cores()
     {
-        Assert.Equal(50, ProcessWindows.CpuPercent(TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(1), 4));
-        Assert.Equal(100, ProcessWindows.CpuPercent(TimeSpan.FromSeconds(9), TimeSpan.FromSeconds(1), 4));
+        // One busy UI thread reads 100% whatever the machine has.
+        Assert.Equal(100, ProcessWindows.CpuPercent(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1), 16));
+        Assert.Equal(200, ProcessWindows.CpuPercent(TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(1), 4));
+        Assert.Equal(400, ProcessWindows.CpuPercent(TimeSpan.FromSeconds(9), TimeSpan.FromSeconds(1), 4));
         Assert.Equal(0, ProcessWindows.CpuPercent(TimeSpan.FromSeconds(1), TimeSpan.Zero, 4));
     }
 }
