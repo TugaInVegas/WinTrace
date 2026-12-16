@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.0
 
 ### Added
 - `wintrace diagnose <trace|folder> [--json] [--max-tokens N]`: why a test failed and what to change, in a few
