@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.9.0 (unreleased)
+## 0.9.0
 
 ### Added
 - `TraceRecorder.StepAsync` (with and without a result, with and without `Capture`): records the awaited duration and
