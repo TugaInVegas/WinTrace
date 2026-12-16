@@ -105,4 +105,34 @@ public class TraceReportObservationTests
         Assert.Contains("app CPU during the step: 97%", md);
         Assert.Contains("the screen did **not change** after the previous step (#1 click", md);
     }
+
+    [Fact]
+    public void Runs_of_missed_probes_and_repeated_logs_collapse_to_one_row()
+    {
+        var rec = new TraceRecorder(null, new TraceOptions { CaptureCallSite = false, CaptureEnvironment = false });
+        for (var i = 0; i < 20; i++)
+            try { rec.Step("find", "By.Name: Spinner " + (i % 3), Capture.None, () => throw new InvalidOperationException("no such element")); } catch (InvalidOperationException) { }
+        for (var i = 0; i < 10; i++) rec.Log("waiting for grid");
+        try { rec.Step("click", "By.Name: Save", () => throw new InvalidOperationException("no such element")); } catch (InvalidOperationException) { }
+        rec.SetOutcome(true);
+        var md = TraceReport.Markdown(rec.GetMetadata(), rec.Events, _ => null);
+        var steps = md.Substring(md.IndexOf("## Steps"));
+        Assert.Contains("| 1–20 | missed (recovered) |", steps);
+        Assert.Contains("20 probes", steps);
+        Assert.Contains("| 21–30 | log |", steps);
+        Assert.Contains("waiting for grid (x10)", steps);
+        Assert.Contains("| 31 | **FAIL** |", steps);
+    }
+
+    [Fact]
+    public void Long_traces_keep_the_end_where_the_failure_is()
+    {
+        var rec = new TraceRecorder(null, new TraceOptions { CaptureCallSite = false, CaptureEnvironment = false });
+        for (var i = 0; i < 400; i++) rec.Step("click", "By.Name: Row " + i, () => { });
+        try { rec.Step("click", "By.Name: Save", () => throw new InvalidOperationException("boom")); } catch (InvalidOperationException) { }
+        rec.SetOutcome(true);
+        var md = TraceReport.Markdown(rec.GetMetadata(), rec.Events, _ => null);
+        Assert.Contains("| 401 | **FAIL** |", md);
+        Assert.Contains("more rows here", md);
+    }
 }

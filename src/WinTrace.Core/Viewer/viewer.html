@@ -333,7 +333,7 @@ const hasCap=x=>!!(x&&(x.screenshotAfter||x.snapshot));
 function diagSpans(e){const d=e.diagnostics||{};let h='';
   if(d.appResponding==='no')h+='<span style="color:var(--err)" title="IsHungAppWindow at the end of the step">App not responding</span>';
   if(d.appRunning==='no')h+='<span style="color:var(--err)">App process exited</span>';
-  if(d.appCpu)h+=`<span title="CPU used by the app process during the step, relative to all cores">App CPU ${esc(d.appCpu)}</span>`;
+  if(d.appCpu)h+=`<span title="CPU used by the app process during the step: 100% = one core fully busy (e.g. a busy UI thread), more on several cores">App CPU ${esc(d.appCpu)}</span>`;
   if(d.screen==='unchanged')h+='<span title="The screenshot after the step equals the one before it">Screen unchanged</span>';
   for(const[k,v]of Object.entries(d))if(!['appResponding','appRunning','appCpu','screen'].includes(k))h+=`<span>${esc(k)}: ${esc(v)}</span>`;
   return h}

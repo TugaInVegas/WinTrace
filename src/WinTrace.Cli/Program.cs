@@ -46,7 +46,7 @@ const string Usage = @"wintrace - inspect WinTrace traces and live Windows UI
       or turn Playwright traces alone into a WinTrace trace. Writes the zip, the HTML report and the .md.
 
   wintrace snapshot [--url <driver-url>] (--window <title> | --session <id> | --root) [--find <text>]
-                    [--verify <locator>]... [--out <tree.xml>] [--screenshot <file.png>] [--automation-name <name>] [--json]
+                    [--verify <locator>]... [--tree] [--out <tree.xml>] [--screenshot <file.png>] [--automation-name <name>] [--json]
       The live UI tree of a window from WinAppDriver or an Appium server (NovaWindowsDriver), with a
       suggested locator per element. --find lists the elements matching or resembling a text.
       --verify measures a locator in that window: how many elements match and how long the lookup takes,
@@ -58,6 +58,10 @@ const string Usage = @"wintrace - inspect WinTrace traces and live Windows UI
 
 A folder argument picks the newest failed trace in it (searching subfolders).
 Text output is meant for people, CI logs and AI agents; --json is stable for scripts.";
+
+// Version of the --json output of report, summary, inspect and snapshot (docs/json-output.md). Raise it only when a
+// field is removed, renamed or changes meaning; new fields keep the version.
+const int JsonSchemaVersion = 1;
 
 // Dots as decimal separators whatever the OS language, so output is easy to parse.
 CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
@@ -223,6 +227,7 @@ int Report()
     {
         Console.WriteLine(JsonSerializer.Serialize(new
         {
+            schemaVersion = JsonSchemaVersion,
             report = output,
             traces = report.Entries.Count,
             failed = report.Entries.Count(e => e.Failed),
@@ -413,9 +418,14 @@ int Snapshot()
 
     if (json)
     {
-        object Item(UiElement e) => new { e.Depth, e.Tag, e.Name, e.AutomationId, e.ClassName, locator = e.SuggestedLocator(), e.X, e.Y, e.Width, e.Height };
+        object Item(UiElement e)
+        {
+            var l = TraceAnalysis.SuggestLocator(e, elements);
+            return new { e.Depth, e.Tag, e.Name, e.AutomationId, e.ClassName, locator = l?.Locator, locatorUnique = l?.Unique, locatorMatches = l?.Matches, locatorNote = l?.Note, e.X, e.Y, e.Width, e.Height };
+        }
         Console.WriteLine(JsonSerializer.Serialize(new
         {
+            schemaVersion = JsonSchemaVersion,
             sessionId = result.SessionId,
             elementCount = elements.Count,
             matches = matches?.Select(m => new { score = Math.Round(m.Score, 2), element = Item(m.Element) }),
@@ -445,14 +455,17 @@ int Snapshot()
         Console.WriteLine(matches.Count == 0 ? $"No element matches or resembles \"{find}\" ({elements.Count} elements in the tree)."
             : $"Elements matching \"{find}\" ({elements.Count} in the tree):");
         foreach (var m in matches)
-            Console.WriteLine($"  {m.Score * 100,4:F0}%  {m.Element.Describe()}  ->  {m.Element.SuggestedLocator() ?? "(no AutomationId/Name/ClassName)"}");
+        {
+            var l = m.Locator ?? TraceAnalysis.SuggestLocator(m.Element, elements);
+            Console.WriteLine($"  {m.Score * 100,4:F0}%  {m.Element.Describe()}  ->  {LocatorText(l)}");
+        }
     }
     else
     {
         foreach (var e in elements.Take(600))
         {
-            var loc = e.SuggestedLocator();
-            Console.WriteLine(new string(' ', e.Depth * 2) + e.Describe() + (loc != null ? "   -> " + loc : ""));
+            var loc = TraceAnalysis.SuggestLocator(e, elements);
+            Console.WriteLine(new string(' ', e.Depth * 2) + e.Describe() + (loc != null ? "   -> " + LocatorText(loc) : ""));
         }
         if (elements.Count > 600) Console.WriteLine($"... {elements.Count - 600} more elements (use --out to save the full tree, or --find).");
         if (elements.Count == 0) Console.WriteLine(result.Source);
@@ -461,6 +474,9 @@ int Snapshot()
     if (Opt("--screenshot") is string p) Console.Error.WriteLine(result.Screenshot != null ? $"Screenshot written to {Path.GetFullPath(p)}" : "The driver returned no screenshot.");
     return 0;
 }
+
+static string LocatorText(LocatorSuggestion? l) =>
+    l == null ? "(no AutomationId/Name/ClassName)" : l.Unique ? l.Locator : $"{l.Locator}  (matches {l.Matches} elements)";
 
 int Summary(LoadedTrace t)
 {
@@ -471,6 +487,7 @@ int Summary(LoadedTrace t)
     {
         Console.WriteLine(JsonSerializer.Serialize(new
         {
+            schemaVersion = JsonSchemaVersion,
             title = t.Meta.Title,
             framework = t.Meta.Framework,
             started = t.Meta.Started,
@@ -572,6 +589,7 @@ int Inspect(LoadedTrace t)
     {
         Console.WriteLine(JsonSerializer.Serialize(new
         {
+            schemaVersion = JsonSchemaVersion,
             e.Seq, e.Kind, e.Name, e.Target, e.Group, e.CauseSeq,
             testOutcome = TestFailed(t) ? "failed" : "passed",
             failedOutsideSteps,
@@ -589,7 +607,8 @@ int Inspect(LoadedTrace t)
             extractedScreenshots = extracted,
             similarElements = similar.Select(s => new
             {
-                score = Math.Round(s.Score, 2), element = s.Element.Describe(), locator = s.Element.SuggestedLocator()
+                score = Math.Round(s.Score, 2), element = s.Element.Describe(), locator = s.Locator?.Locator,
+                locatorUnique = s.Locator?.Unique, locatorMatches = s.Locator?.Matches, locatorNote = s.Locator?.Note
             }),
             diagnostics = e.Diagnostics ?? captured.Diagnostics,
             previousStep = previousStep == null ? null : new { previousStep.Seq, previousStep.Name, previousStep.Target, previousStep.Diagnostics },

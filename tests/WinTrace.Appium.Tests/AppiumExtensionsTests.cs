@@ -58,6 +58,15 @@ public class AppiumExtensionsTests
     }
 
     [Fact]
+    public void Sensitive_text_is_hidden_even_when_redaction_is_turned_off()
+    {
+        var (el, _) = Fake.Create<IWebElement>();
+        var rec = new TraceRecorder(options: new TraceOptions { RedactParams = new HashSet<string>() });
+        rec.SendKeys(el, "hunter2", "user field", sensitive: true);
+        Assert.Equal("***", rec.Events[0].Params["password"]);
+    }
+
+    [Fact]
     public void Unknown_element_falls_back_to_attributes()
     {
         var (el, elFake) = Fake.Create<IWebElement>();

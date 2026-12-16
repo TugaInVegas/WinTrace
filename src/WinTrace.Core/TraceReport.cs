@@ -71,7 +71,8 @@ namespace WinTrace
                     sb.AppendLine("| Match | Element | Suggested locator |").AppendLine("|---|---|---|");
                     foreach (var s in similar)
                         sb.Append("| ").Append((s.Score * 100).ToString("0", inv)).Append("% | ").Append(Cell(s.Element.Describe()))
-                          .Append(" | `").Append(s.Element.SuggestedLocator()).AppendLine("` |");
+                          .Append(" | `").Append(s.Locator?.Locator ?? s.Element.SuggestedLocator()).Append('`')
+                          .Append(s.Locator != null && !s.Locator.Unique ? $" (matches {s.Locator.Matches} elements)" : "").AppendLine(" |");
                     sb.AppendLine();
                 }
                 else if (step.Kind == "error" && snapshot != null)
@@ -120,17 +121,50 @@ namespace WinTrace
                 ? " step marked *missed (recovered)* is a probe (`Capture.None`) that threw and was handled; it is not where the test failed."
                 : " steps marked *missed (recovered)* are probes (`Capture.None`) that threw and were handled; they are not where the test failed.").AppendLine();
             sb.AppendLine("| # | | Time | Duration | Group | Step | Target / message |").AppendLine("|---|---|---|---|---|---|---|");
-            foreach (var e in events.Take(300))
+            // Runs of the same noise (probes that missed and were handled, a repeated log line) become one row,
+            // so the table stays short and the failure is easy to find.
+            var rows = new List<List<TraceEvent>>();
+            foreach (var e in events)
             {
+                var last = rows.Count > 0 ? rows[rows.Count - 1] : null;
+                if (last != null && SameNoise(last[last.Count - 1], e, meta, events)) last.Add(e);
+                else rows.Add(new List<TraceEvent> { e });
+            }
+            const int maxRows = 300, headRows = 50;
+            var shown = rows.Count <= maxRows ? rows.Cast<List<TraceEvent>?>().ToList()
+                : rows.Take(headRows).Cast<List<TraceEvent>?>().Append(null).Concat(rows.Skip(rows.Count - (maxRows - headRows))).ToList();
+            foreach (var row in shown)
+            {
+                if (row == null)
+                {
+                    sb.Append("| ... | | | | | | ").Append(rows.Count - maxRows).AppendLine(" more rows here; see the trace |");
+                    continue;
+                }
+                var e = row[0];
                 var status = e.Kind == "log" ? "log" : e.Kind != "error" ? "ok"
                     : TraceAnalysis.IsRecoveredMiss(e, meta, events) ? "missed (recovered)" : failed ? "**FAIL**" : "recovered";
                 if (e.Diagnostics != null && e.Diagnostics.TryGetValue("appResponding", out var hung) && hung == "no") status += ", app not responding";
                 var target = e.Error != null ? (e.Target != null ? e.Target + " — " : "") + (e.CauseSeq is int cs ? $"(failed in #{cs}) " : "") + e.Error : e.Target;
-                sb.Append("| ").Append(e.Seq).Append(" | ").Append(status).Append(" | ").Append(Off(e)).Append(" | ")
-                  .Append(e.Kind == "log" ? "" : Secs(e.DurationMs)).Append(" | ").Append(Cell(e.Group)).Append(" | ")
-                  .Append(e.Origin == "web" ? "[web] " : "").Append(Cell(e.Name)).Append(" | ").Append(Cell(target)).AppendLine(" |");
+                var seq = e.Seq.ToString(inv);
+                var duration = e.Kind == "log" ? "" : Secs(e.DurationMs);
+                var name = e.Name;
+                if (row.Count > 1)
+                {
+                    var lastEvent = row[row.Count - 1];
+                    seq += "–" + lastEvent.Seq.ToString(inv);
+                    if (e.Kind != "log") duration = Secs(row.Sum(x => x.DurationMs));
+                    if (e.Kind == "log") name += " (x" + row.Count + ")";
+                    else
+                    {
+                        name = row.Count + " probes";
+                        target = string.Join(", ", row.Select(x => x.Target ?? x.Name).Distinct().Take(5))
+                            + (row.Select(x => x.Target ?? x.Name).Distinct().Count() > 5 ? ", ..." : "");
+                    }
+                }
+                sb.Append("| ").Append(seq).Append(" | ").Append(status).Append(" | ").Append(Off(e)).Append(" | ")
+                  .Append(duration).Append(" | ").Append(Cell(e.Group)).Append(" | ")
+                  .Append(e.Origin == "web" ? "[web] " : "").Append(Cell(name)).Append(" | ").Append(Cell(target)).AppendLine(" |");
             }
-            if (events.Count > 300) sb.Append("\n... ").Append(events.Count - 300).AppendLine(" more events in the trace.");
             sb.AppendLine();
 
             if (meta.Environment != null && meta.Environment.Count > 0)
@@ -149,6 +183,15 @@ namespace WinTrace
                   .Append("wintrace inspect \"").Append(traceFile).AppendLine("\" --extract screenshots --all")
                   .AppendLine("```");
             return sb.ToString();
+        }
+
+        /// <summary>True when <paramref name="next"/> repeats the noise of <paramref name="prev"/>: both are probes that
+        /// missed and were handled, or both are the same log line.</summary>
+        static bool SameNoise(TraceEvent prev, TraceEvent next, TraceMetadata meta, IReadOnlyList<TraceEvent> events)
+        {
+            if (prev.Group != next.Group || prev.Origin != next.Origin) return false;
+            if (prev.Kind == "log" && next.Kind == "log") return prev.Name == next.Name && prev.ScreenshotAfter == null && next.ScreenshotAfter == null;
+            return TraceAnalysis.IsRecoveredMiss(prev, meta, events) && TraceAnalysis.IsRecoveredMiss(next, meta, events);
         }
     }
 }

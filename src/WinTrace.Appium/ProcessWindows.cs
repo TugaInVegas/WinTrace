@@ -33,8 +33,12 @@ namespace WinTrace.Appium
             return doc.ToString(SaveOptions.DisableFormatting);
         }
 
+        /// <summary>
+        /// CPU used during <paramref name="elapsed"/> as a share of one core (100 = one core fully busy, up to
+        /// <paramref name="cores"/> x 100), so a busy UI thread reads ~100% whatever the number of cores.
+        /// </summary>
         public static int CpuPercent(TimeSpan cpu, TimeSpan elapsed, int cores) =>
-            elapsed <= TimeSpan.Zero || cores <= 0 ? 0 : (int)Math.Round(Math.Min(100, Math.Max(0, cpu.TotalMilliseconds / (elapsed.TotalMilliseconds * cores) * 100)));
+            elapsed <= TimeSpan.Zero || cores <= 0 ? 0 : (int)Math.Round(Math.Min(100.0 * cores, Math.Max(0, cpu.TotalMilliseconds / elapsed.TotalMilliseconds * 100)));
 
         /// <summary>WinAppDriver and Appium report the window handle as hex ("0x0005089C") or decimal.</summary>
         public static bool TryParseHandle(string? text, out IntPtr handle)

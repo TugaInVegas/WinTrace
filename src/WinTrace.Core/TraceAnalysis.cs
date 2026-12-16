@@ -20,6 +20,8 @@ namespace WinTrace
         public int? Y { get; set; }
         public int? Width { get; set; }
         public int? Height { get; set; }
+        /// <summary>The element that holds this one in the tree, or null for the root (set by <see cref="TraceAnalysis.ParseTree"/>).</summary>
+        public UiElement? Parent { get; set; }
 
         /// <summary>One line such as <c>Button Name="Save" AutomationId="btnSave"</c>.</summary>
         public string Describe()
@@ -46,6 +48,22 @@ namespace WinTrace
         public UiElement Element { get; set; } = new UiElement();
         /// <summary>0..1, where 1 is an exact match.</summary>
         public double Score { get; set; }
+        /// <summary>A locator for the element, checked against the rest of the tree.</summary>
+        public LocatorSuggestion? Locator { get; set; }
+    }
+
+    /// <summary>A locator for one element of a UI tree, checked for how many elements it matches.</summary>
+    public sealed class LocatorSuggestion
+    {
+        /// <summary>Appium C# code, such as <c>MobileBy.AccessibilityId("btnSave")</c> or a scoped
+        /// <c>FindElement(...).FindElement(...)</c> chain.</summary>
+        public string Locator { get; set; } = "";
+        /// <summary>True when the locator matches only this element in the tree.</summary>
+        public bool Unique { get; set; }
+        /// <summary>How many elements of the tree the locator matches (within the scope, for a scoped locator).</summary>
+        public int Matches { get; set; }
+        /// <summary>Why this form was chosen, when it is not the plain one; null otherwise.</summary>
+        public string? Note { get; set; }
     }
 
     /// <summary>
@@ -174,20 +192,102 @@ namespace WinTrace
             XDocument doc;
             try { doc = XDocument.Parse(snapshot); }
             catch (XmlException) { return list; }
-            if (doc.Root != null) Walk(doc.Root, 0, list);
+            if (doc.Root != null) Walk(doc.Root, 0, null, list);
             return list;
         }
 
-        static void Walk(XElement e, int depth, List<UiElement> list)
+        static void Walk(XElement e, int depth, UiElement? parent, List<UiElement> list)
         {
             string? A(string n) => (string?)e.Attribute(n);
             int? I(string n) => int.TryParse(A(n), NumberStyles.Integer, CultureInfo.InvariantCulture, out var v) ? v : (int?)null;
-            list.Add(new UiElement
+            var el = new UiElement
             {
                 Tag = e.Name.LocalName, Name = A("Name"), AutomationId = A("AutomationId"), ClassName = A("ClassName"),
-                Depth = depth, X = I("x"), Y = I("y"), Width = I("width"), Height = I("height")
-            });
-            foreach (var c in e.Elements()) Walk(c, depth + 1, list);
+                Depth = depth, X = I("x"), Y = I("y"), Width = I("width"), Height = I("height"), Parent = parent
+            };
+            list.Add(el);
+            foreach (var c in e.Elements()) Walk(c, depth + 1, el, list);
+        }
+
+        /// <summary>
+        /// A locator for <paramref name="element"/> that matches only it in <paramref name="tree"/> where possible:
+        /// AutomationId, then Name, then an XPath on the control type and its properties, then a
+        /// <c>FindElement(parent).FindElement(child)</c> chain scoped to the nearest ancestor that can be found on
+        /// its own. When nothing is unique, the result says how many elements it matches (FindElement takes the
+        /// first). Null when the element has no usable property. Works on the snapshot alone, with no driver.
+        /// </summary>
+        public static LocatorSuggestion? SuggestLocator(UiElement element, IReadOnlyList<UiElement> tree)
+        {
+            if (element.Tag == "ProcessWindow") return null;
+            var all = tree.Where(e => e.Tag != "ProcessWindow").ToList();
+            var options = Options(element).ToList();
+            if (options.Count == 0) return null;
+
+            foreach (var o in options)
+            {
+                var n = all.Count(o.Matches);
+                if (n == 1) return new LocatorSuggestion { Locator = o.Code, Unique = true, Matches = 1,
+                    Note = o == options[0] ? null : $"{options[0].Code} matches {all.Count(options[0].Matches)} elements" };
+            }
+
+            for (var anc = element.Parent; anc != null; anc = anc.Parent)
+            {
+                var ancLocator = Options(anc).FirstOrDefault(o => all.Count(o.Matches) == 1);
+                if (ancLocator == null) continue;
+                var inside = all.Where(e => IsInside(e, anc)).ToList();
+                foreach (var o in options)
+                    if (inside.Count(o.Matches) == 1)
+                        return new LocatorSuggestion
+                        {
+                            Locator = $"FindElement({ancLocator.Code}).FindElement({o.Code})", Unique = true, Matches = 1,
+                            Note = $"{options[0].Code} matches {all.Count(options[0].Matches)} elements, so it is scoped to {anc.Describe()}"
+                        };
+            }
+
+            var best = options.OrderBy(o => all.Count(o.Matches)).First();
+            var count = all.Count(best.Matches);
+            return new LocatorSuggestion { Locator = best.Code, Unique = false, Matches = count,
+                Note = $"matches {count} elements: FindElement takes the first, so this may pick the wrong one" };
+        }
+
+        sealed class LocatorOption
+        {
+            public string Code = "";
+            public Func<UiElement, bool> Matches = _ => false;
+        }
+
+        static IEnumerable<LocatorOption> Options(UiElement el)
+        {
+            string? id = el.AutomationId, name = el.Name, cls = el.ClassName, tag = el.Tag;
+            if (!string.IsNullOrEmpty(id))
+                yield return new LocatorOption { Code = $"MobileBy.AccessibilityId(\"{id}\")", Matches = e => e.AutomationId == id };
+            if (!string.IsNullOrEmpty(name))
+                yield return new LocatorOption { Code = $"By.Name(\"{name}\")", Matches = e => e.Name == name };
+            var parts = new List<string>();
+            if (!string.IsNullOrEmpty(id) && XPathLiteral(id!) is string idLit) parts.Add("@AutomationId=" + idLit);
+            if (!string.IsNullOrEmpty(name) && XPathLiteral(name!) is string nameLit) parts.Add("@Name=" + nameLit);
+            if (!string.IsNullOrEmpty(cls) && XPathLiteral(cls!) is string clsLit) parts.Add("@ClassName=" + clsLit);
+            if (parts.Count > 0 && !string.IsNullOrEmpty(tag))
+            {
+                var xpath = $"//{tag}[{string.Join(" and ", parts)}]".Replace("\"", "\\\"");
+                yield return new LocatorOption
+                {
+                    Code = $"By.XPath(\"{xpath}\")",
+                    Matches = e => e.Tag == tag && (string.IsNullOrEmpty(id) || e.AutomationId == id)
+                        && (string.IsNullOrEmpty(name) || e.Name == name) && (string.IsNullOrEmpty(cls) || e.ClassName == cls)
+                };
+            }
+            if (string.IsNullOrEmpty(id) && string.IsNullOrEmpty(name) && !string.IsNullOrEmpty(cls))
+                yield return new LocatorOption { Code = $"By.ClassName(\"{cls}\")", Matches = e => e.ClassName == cls };
+        }
+
+        static string? XPathLiteral(string value) =>
+            value.IndexOf('\'') < 0 ? "'" + value + "'" : value.IndexOf('"') < 0 ? "\"" + value + "\"" : null;
+
+        static bool IsInside(UiElement e, UiElement ancestor)
+        {
+            for (var p = e.Parent; p != null; p = p.Parent) if (p == ancestor) return true;
+            return false;
         }
 
         /// <summary>Indented one-line-per-element view of a UI tree, truncated after <paramref name="maxElements"/>.</summary>
@@ -260,16 +360,22 @@ namespace WinTrace
         /// Use it on a failed find to spot typos and renamed elements.
         /// </summary>
         public static IReadOnlyList<SimilarElement> FindSimilar(string? snapshot, string? target, int max = 5, double minScore = 0.5)
+            => FindSimilar(ParseTree(snapshot), target, max, minScore);
+
+        /// <summary>As <see cref="FindSimilar(string, string, int, double)"/>, on a tree already parsed with <see cref="ParseTree"/>.</summary>
+        public static IReadOnlyList<SimilarElement> FindSimilar(IReadOnlyList<UiElement> tree, string? target, int max = 5, double minScore = 0.5)
         {
             var want = LocatorValue(target).ToLowerInvariant();
             if (want.Length == 0) return Array.Empty<SimilarElement>();
-            return ParseTree(snapshot)
+            var found = tree
                 .Where(e => e.Tag != "ProcessWindow")
                 .Select(e => new SimilarElement { Element = e, Score = Math.Max(Similarity(want, e.AutomationId), Similarity(want, e.Name)) })
                 .Where(s => s.Score >= minScore)
                 .OrderByDescending(s => s.Score)
                 .Take(max)
                 .ToList();
+            foreach (var s in found) s.Locator = SuggestLocator(s.Element, tree);
+            return found;
         }
 
         static double Similarity(string want, string? candidate)

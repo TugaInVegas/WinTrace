@@ -166,13 +166,14 @@ wintrace inspect <trace.zip> --step 4      # any other step
 
 Add `--json` to `summary` or `inspect` for structured output (fields: `seq`, `kind`, `name`, `target`,
 `group`, `durationMs`, `error`, `errorDetail`, `params`, `similarElements[]` with `score`, `element`,
-`locator`, and `uiTree` with `--tree`).
+`locator`, `locatorUnique`, `locatorMatches`, and `uiTree` with `--tree`). Check `schemaVersion` first; see
+[json-output.md](json-output.md).
 
 How to read the result:
 
 | What `inspect` shows | Likely cause | Typical fix |
 |---|---|---|
-| `similarElements` with a high score (≥ 80%) | Typo or renamed AutomationId/Name | Use the suggested locator. |
+| `similarElements` with a high score (≥ 80%) | Typo or renamed AutomationId/Name | Use the suggested locator. If `locatorUnique` is false, it matches several elements: scope it to a parent or verify with `wintrace snapshot --verify`. |
 | No similar elements, but a UI tree | Element not there yet, or in another window | Add an explicit wait; attach to the right window. |
 | No UI tree and no screenshots | Driver session was gone | Look at the step before; check the app did not crash. |
 | "The test failed outside the recorded steps" | An assertion or code outside any step failed | Read the failure message; the last recorded step shows the state before it. |

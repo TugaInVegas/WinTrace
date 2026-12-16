@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.9.0 (unreleased)
+
+### Added
+- `TraceRecorder.StepAsync` (with and without a result, with and without `Capture`): records the awaited duration and
+  any exception of an async body. A `Step` whose body returns a `Task` now logs a hint to use `StepAsync`.
+- Suggested locators are checked against the rest of the UI tree (`TraceAnalysis.SuggestLocator`). When the plain
+  AutomationId or Name matches several elements, the suggestion falls back to an XPath on the control type and its
+  properties, then to `FindElement(<parent>).FindElement(<child>)` scoped to the nearest ancestor that is unique; when
+  nothing is unique it says how many elements it matches. Used by the `.md`, `inspect` and `snapshot`; the JSON adds
+  `locatorUnique`, `locatorMatches` and `locatorNote`.
+- `schemaVersion` in the `--json` output of `report`, `summary`, `inspect` and `snapshot`, and
+  [docs/json-output.md](docs/json-output.md) on what it covers.
+
+### Changed
+- `appCpu` is per core: `100%` is one core fully busy (a busy UI thread), so a multi-threaded app can read more than
+  100%. It used to be divided by the number of cores, which hid a busy UI thread on a many-core machine (6% on 16
+  cores).
+- `TraceRecorder.Current` flows with the async context, so tests running in parallel each see their own recorder.
+  Code outside that context still sees the most recently started session.
+- The `.md` steps table shows a run of missed probes, or a repeated log line, as one row. Traces with more than 300
+  rows keep the first 50 and the last 250, so the failure is always in the table.
+
+### Fixed
+- `SendKeys(..., sensitive: true)` stored the text when `TraceOptions.RedactParams` had been emptied; it is now always
+  `***`.
+- Two sessions with the same name started in the same second wrote to the same files; the second one now gets a
+  `-2` suffix (also for its live trace and video).
+- `wintrace snapshot` usage did not list `--tree`; AGENTS.md listed only some CLI commands.
+
 ## 0.8.1
 
 From the first runs of 0.8.0 (passing, failing and killed mid-run).

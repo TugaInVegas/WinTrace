@@ -10,7 +10,7 @@ Guidance for AI agents working **on this repository**. To add WinTrace to anothe
 | `src/WinTrace.Core` | Recorder, `TraceSession`, `TraceReader`, `TraceAnalysis`, HTML exporter, ffmpeg recorder. netstandard2.0, no UI-automation or test-framework dependency. |
 | `src/WinTrace.Core/Viewer/viewer.html` | The whole viewer (HTML/CSS/JS, no build step, no external requests). The exporter replaces `/*__TRACE_DATA__*/null` with the trace JSON. |
 | `src/WinTrace.Appium` | `AppiumTraceSource` and traced element helpers. Depends only on `IWebDriver`. |
-| `src/WinTrace.Cli` | `wintrace` dotnet tool (`list`, `summary`, `inspect`, `show`, `snapshot`). `LiveSnapshot` talks plain WebDriver HTTP. |
+| `src/WinTrace.Cli` | `wintrace` dotnet tool (`tail`, `recover`, `list`, `report`, `summary`, `inspect`, `show`, `merge`, `snapshot`). `LiveSnapshot` talks plain WebDriver HTTP. |
 | `tests/` | xUnit tests. `WinTrace.Appium.Tests` fakes the driver with `DispatchProxy`; `WinTrace.Cli.Tests` runs a fake WebDriver server. |
 | `integrations/` | Agent skills (Claude Code) to copy into test projects. |
 | `docs/` | User documentation; `llms.txt` is the entry point for agents. |

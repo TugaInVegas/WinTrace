@@ -136,7 +136,8 @@ namespace WinTrace.Appium
         /// </summary>
         public static void SendKeys(this TraceRecorder rec, IWebElement element, string text, string? label = null, bool sensitive = false) =>
             rec.Step("type", label ?? element.Describe(), () => element.SendKeys(text),
-                new Dictionary<string, string> { [sensitive ? "password" : "text"] = text });
+                // A sensitive value is hidden here, whatever TraceOptions.RedactParams holds.
+                new Dictionary<string, string> { [sensitive ? "password" : "text"] = sensitive ? "***" : text });
 
         public static IWebElement Find(this TraceRecorder rec, ISearchContext ctx, By by)
         {

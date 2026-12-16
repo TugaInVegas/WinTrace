@@ -159,4 +159,58 @@ public class EnvironmentRobustnessTests
         Assert.Equal("WinAppDriver + Playwright", TraceAnalysis.FrameworkLabel(meta, new[] { desk, web }));
         Assert.Equal("Playwright + WinAppDriver", TraceAnalysis.FrameworkLabel(new TraceMetadata { Framework = "Playwright + WinAppDriver" }, new[] { desk, web }));
     }
+
+    const string Grid =
+        "<Window Name=\"App\">" +
+        "<Pane AutomationId=\"orders\"><Button Name=\"Edit\" ClassName=\"Btn\"/><Button AutomationId=\"save\" Name=\"Save\"/></Pane>" +
+        "<Pane AutomationId=\"customers\"><Button Name=\"Edit\" ClassName=\"Btn\"/></Pane>" +
+        "<Text Name=\"Total\" ClassName=\"Label\"/><Edit Name=\"Total\" ClassName=\"Input\"/>" +
+        "</Window>";
+
+    [Fact]
+    public void Unique_automation_id_is_suggested_as_is()
+    {
+        var tree = TraceAnalysis.ParseTree(Grid);
+        var l = TraceAnalysis.SuggestLocator(tree.Single(e => e.AutomationId == "save"), tree)!;
+        Assert.Equal("MobileBy.AccessibilityId(\"save\")", l.Locator);
+        Assert.True(l.Unique);
+        Assert.Null(l.Note);
+    }
+
+    [Fact]
+    public void Shared_name_falls_back_to_an_xpath_with_the_control_type()
+    {
+        var tree = TraceAnalysis.ParseTree(Grid);
+        var l = TraceAnalysis.SuggestLocator(tree.Single(e => e.Tag == "Edit"), tree)!;
+        Assert.Equal("By.XPath(\"//Edit[@Name='Total' and @ClassName='Input']\")", l.Locator);
+        Assert.True(l.Unique);
+        Assert.Contains("matches 2 elements", l.Note);
+    }
+
+    [Fact]
+    public void Repeated_element_is_scoped_to_its_parent()
+    {
+        var tree = TraceAnalysis.ParseTree(Grid);
+        var second = tree.Where(e => e.Name == "Edit").ElementAt(1);
+        var l = TraceAnalysis.SuggestLocator(second, tree)!;
+        Assert.Equal("FindElement(MobileBy.AccessibilityId(\"customers\")).FindElement(By.Name(\"Edit\"))", l.Locator);
+        Assert.True(l.Unique);
+    }
+
+    [Fact]
+    public void Similar_elements_carry_a_checked_locator()
+    {
+        var similar = TraceAnalysis.FindSimilar(Grid, "By.Name: Edt");
+        Assert.Equal(2, similar.Count(s => s.Element.Name == "Edit"));
+        Assert.All(similar.Where(s => s.Element.Name == "Edit"), s => Assert.StartsWith("FindElement(", s.Locator!.Locator));
+    }
+
+    [Fact]
+    public void Locator_that_cannot_be_made_unique_says_how_many_it_matches()
+    {
+        var tree = TraceAnalysis.ParseTree("<Window><Button Name=\"Ok\"/><Button Name=\"Ok\"/></Window>");
+        var l = TraceAnalysis.SuggestLocator(tree[1], tree)!;
+        Assert.False(l.Unique);
+        Assert.Equal(2, l.Matches);
+    }
 }
