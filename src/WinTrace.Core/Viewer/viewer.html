@@ -61,6 +61,10 @@ button.tog{font-size:12px;margin-left:6px}button.tog[aria-pressed=true]{backgrou
 .ev .bdg{font-size:11px;font-weight:400;margin-left:6px;padding:0 6px;border-radius:8px;border:1px solid var(--warn);color:var(--warn)}.ev .bdg.bad{border-color:var(--err);color:var(--err)}
 .ev .t{grid-column:2/4;color:var(--mut);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--mono)}
 .ev .bar{position:absolute;left:0;bottom:0;height:2px;background:var(--acc);opacity:.35}
+.ev .car{position:absolute;top:6px;width:14px;text-align:center;color:var(--mut);transition:transform .15s;font-size:11px}.ev.shut>.car{transform:rotate(-90deg)}
+.cmp{font-size:10.5px;font-weight:600;border-radius:3px;padding:0 5px;margin-right:6px;vertical-align:1px;color:var(--c);border:1px solid var(--c);white-space:nowrap}
+#tl .seg.cmp{box-shadow:inset 0 3px 0 var(--c)}
+#fComp{max-width:160px}
 #main{flex:1;overflow:auto;min-width:0}#step{min-width:0;max-width:100%}
 #empty{padding:40px;color:var(--mut)}
 .stephead{padding:14px 18px 0}.stephead h2{margin:0;font-size:18px;display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
@@ -179,6 +183,20 @@ const errors=EV.filter(e=>e.kind==='error');
 const isWeb=e=>e.origin==='web';
 const mixed=EV.some(isWeb)&&EV.some(e=>!isWeb(e));
 const pwTraces=(D.meta.playwrightTraces||[]).filter(p=>p.src||p.inTraceZip||(p.embedded&&R[p.embedded]));
+// Child traces (steps run by another project's code or process, joined into this one): steps nest under the step that
+// ran them (parentSeq) and carry the child's component name, shown as a coloured badge when there is more than one.
+const bySeq=new Map(EV.map(e=>[e.seq,e]));
+const parentOf=e=>e.parentSeq!=null&&e.parentSeq!==e.seq?bySeq.get(e.parentSeq):null;
+const depthOf=e=>{let d=0;for(let p=parentOf(e);p&&d<32;p=parentOf(p))d++;return d};
+const hasKids=new Set(EV.filter(e=>e.parentSeq!=null).map(e=>e.parentSeq));
+const children=D.meta.children||[];
+const comps=[...new Set(EV.map(e=>e.component||''))];
+const showComp=comps.length>1;
+const compColor=c=>{let h=0;for(const ch of c)h=(h*31+ch.charCodeAt(0))>>>0;return `hsl(${h%360} 55% 48%)`};
+const compBadge=e=>showComp&&e.component?`<span class="cmp" style="--c:${compColor(e.component)}" title="From ${esc(e.component)}">${esc(e.component)}</span>`:'';
+const childOf=e=>e.component?children.find(c=>c.component===e.component&&e.seq>=c.firstSeq&&e.seq<=c.lastSeq):null;
+// The Playwright trace a web step is in: named on failed actions, else by the frame its screenshot comes from.
+const pwOf=e=>{const f=(e.diagnostics||{})['playwright trace']||((e.screenshotAfter||e.screenshotBefore||'').split('!')[1]!==undefined?(e.screenshotAfter||e.screenshotBefore).split('!')[0]:null);return f?pwTraces.find(p=>p.file===f)||null:null};
 // Failures caused by a nested step's failure share its capture and are not counted twice.
 const rootErrors=errors.filter(e=>!e.causeSeq);
 // The outcome reported by the test framework wins; old traces fall back to "any step failed".
@@ -210,7 +228,7 @@ $('#chips').innerHTML=[
   ...Object.entries(D.meta.context||{}).map(([k,v])=>`<span class="chip" title="Test context">${esc(k)}: ${esc(v)}</span>`),
   segs.length?`<span class="chip">video${segs.length>1?' · '+segs.length+' segments':''}</span>`:''].join('');
 if(failed){const b=$('#banner'),e=finalErr;b.hidden=false;
-  b.innerHTML=e?`<b>✗ ${esc(e.name)}${e.target?' '+esc(e.target):''}</b><span>${esc(e.error)}</span>`
+  b.innerHTML=e?`<b>✗ ${e.component&&showComp?esc(e.component)+': ':''}${esc(e.name)}${e.target?' '+esc(e.target):''}</b><span>${esc(e.error)}${childOf(e)?` (in the child trace of ${esc(e.component)})`:''}</span>`
     :aborted?`<b>✗ Test did not finish</b><span>${lastStep?`The run stopped after step #${lastStep.seq} ${esc(lastStep.name)}${lastStep.target?' '+esc(lastStep.target):''}; no step was running.`:'The run stopped before any step.'} Web steps and video are added when a test finishes, so this recovered trace has neither.</span>`
     :`<b>✗ Test failed outside the recorded steps</b><span>${esc(D.meta.failureMessage||'No failure message was reported.')}</span>`;
   b.onclick=b.onkeydown=ev=>{if(ev.type==='click'||ev.key==='Enter')select(e?EV.indexOf(e):EV.length-1)}}
@@ -232,11 +250,11 @@ const tl=$('#tl'),tip=$('#tip');
   let h='';for(let t=0;t<=total;t+=step)h+=`<span style="left:${t/total*100}%">${fmtMs(t).replace(' ','')}</span>`;$('#ticks').innerHTML=h})();
 const items=EV.map((e,i)=>({e,i}));
 if(mixed){tl.classList.add('mixed');tl.insertAdjacentHTML('afterbegin','<span class="lane" style="top:1px">desktop</span><span class="lane" style="bottom:1px">web</span>')}
-items.forEach(it=>{const e=it.e,s=document.createElement('div');s.className='seg '+e.kind+(isRecovered(e)?' recovered':'')+(isWeb(e)?' web':'');
+items.forEach(it=>{const e=it.e,s=document.createElement('div');s.className='seg '+e.kind+(isRecovered(e)?' recovered':'')+(isWeb(e)?' web':'')+(showComp&&e.component?' cmp':'');if(showComp&&e.component)s.style.setProperty('--c',compColor(e.component));
   s.style.left=(off(e)/total*100)+'%';s.style.width=Math.max(.3,(e.durationMs||0)/total*100)+'%';
   s.onclick=ev=>{ev.stopPropagation();select(it.i)};
   s.onmouseenter=()=>{const shot=R[e.screenshotAfter]||R[e.screenshotBefore];
-    tip.innerHTML=`<b class="${e.kind==='error'?'err':''}">${esc(e.name)}</b> <span class="mut">${e.kind==='log'?'':fmtMs(e.durationMs||0)}</span>${e.target?`<div class="mono">${esc(e.target)}</div>`:''}${shot&&e.kind!=='log'?`<img src="${shot}" alt="">`:''}`;
+    tip.innerHTML=`${compBadge(e)}<b class="${e.kind==='error'?'err':''}">${esc(e.name)}</b> <span class="mut">${e.kind==='log'?'':fmtMs(e.durationMs||0)}</span>${e.target?`<div class="mono">${esc(e.target)}</div>`:''}${shot&&e.kind!=='log'?`<img src="${shot}" alt="">`:''}`;
     tip.hidden=false;const r=s.getBoundingClientRect(),w=$('#tlwrap').getBoundingClientRect();
     tip.style.left=Math.min(w.width-290,Math.max(8,r.left-w.left))+'px';tip.style.top=(r.bottom-w.top+6)+'px'};
   s.onmouseleave=()=>{tip.hidden=true};
@@ -246,7 +264,8 @@ tl.onclick=ev=>{const r=tl.getBoundingClientRect();const ms=(ev.clientX-r.left)/
   let best=0;items.forEach(it=>{if(off(it.e)<=ms)best=it.i});select(best)};
 
 // list with collapsible groups
-const list=$('#list');let lastG=null,grpEl=null;const closed=new Set();
+const list=$('#list');let lastG=null,grpEl=null;const closed=new Set(),shut=new Set();
+const insideShut=e=>{for(let p=parentOf(e),n=0;p&&n<32;p=parentOf(p),n++)if(shut.has(p.seq))return true;return false};
 items.forEach(it=>{const e=it.e;
   if(e.group!==lastG){lastG=e.group;grpEl=null;
     if(e.group){grpEl=document.createElement('div');grpEl.className='grp';const depth=e.group.split(' / ').length-1;
@@ -258,23 +277,27 @@ items.forEach(it=>{const e=it.e;
   const badges=(dg.appResponding==='no'?'<span class="bdg bad" title="The app window was not responding at the end of this step">not responding</span>':'')
     +(dg.screen==='unchanged'&&nxt&&nxt.kind==='error'&&!isNoise(nxt)?'<span class="bdg" title="The screenshot after this step equals the one before it, and the next step failed: this action may not have taken effect">no visible change</span>':'')
     +(isNoise(e)&&e.kind==='error'?'<span class="bdg" title="A probe that missed and was recovered">missed probe</span>':'');
-  d.innerHTML=`<span class="st">${icon}</span><span class="n">${mixed?`<span class="org${isWeb(e)?' web':''}">${isWeb(e)?'WEB':'DESK'}</span>`:''}${esc(e.name)}${badges}</span><span class="d">${e.kind==='log'?'':fmtMs(e.durationMs||0)}</span>${e.target||e.causeSeq?`<span class="t">${e.causeSeq?`↳ failed in #${e.causeSeq} `:''}${esc(e.target||'')}</span>`:''}${e.kind!=='log'?`<span class="bar" style="width:${(e.durationMs||0)/maxDur*100}%"></span>`:''}`;
-  d.onclick=()=>select(it.i);list.appendChild(d);it.row=d;it.grp=grpEl});
+  const depth=depthOf(e);it.depth=depth;if(hasKids.size)d.style.paddingLeft=(22+depth*14)+'px';
+  d.innerHTML=`${hasKids.has(e.seq)?`<span class="car" style="left:${6+depth*14}px" title="Show or hide the steps inside">▾</span>`:''}<span class="st">${icon}</span><span class="n">${compBadge(e)}${mixed?`<span class="org${isWeb(e)?' web':''}">${isWeb(e)?'WEB':'DESK'}</span>`:''}${esc(e.name)}${badges}</span><span class="d">${e.kind==='log'?'':fmtMs(e.durationMs||0)}</span>${e.target||e.causeSeq?`<span class="t">${e.causeSeq?`↳ failed in #${e.causeSeq} `:''}${esc(e.target||'')}</span>`:''}${e.kind!=='log'?`<span class="bar" style="width:${(e.durationMs||0)/maxDur*100}%"></span>`:''}`;
+  d.onclick=ev=>{if(ev.target.classList.contains('car')){ev.stopPropagation();shut.has(e.seq)?shut.delete(e.seq):shut.add(e.seq);applyFilter();return}select(it.i)};
+  list.appendChild(d);it.row=d;it.grp=grpEl});
 
 let mode='all',hideNoise=store.get('noise')==='1';
 if(EV.some(isNoise)){$('#fAct').parentElement.insertAdjacentHTML('afterend',`<button id="fNoise" class="tog" aria-pressed="${hideNoise}" title="Hide minor steps (Capture.None probes, Playwright internal queries) that are not part of the failure">Hide noise (${EV.filter(isNoise).length})</button>`);
   $('#fNoise').onclick=()=>{hideNoise=!hideNoise;store.set('noise',hideNoise?'1':'0');$('#fNoise').setAttribute('aria-pressed',hideNoise);applyFilter()}}
 if(mixed)$('#fAct').insertAdjacentHTML('afterend','<button id="fDesk" aria-pressed="false">Desktop</button><button id="fWeb" aria-pressed="false">Web</button>');
+if(showComp){$('#filters').insertAdjacentHTML('beforeend',`<select id="fComp" aria-label="Component" title="Show the steps of one component (child trace)"><option value="">All components</option>${comps.map(c=>`<option value="${c?esc(c):'~main'}">${c?esc(c):esc(D.meta.component||D.meta.title||'This trace')}</option>`).join('')}</select>`);
+  $('#fComp').onchange=applyFilter}
 const modes=[['fAll','all'],['fErr','err'],['fAct','act'],['fDesk','desk'],['fWeb','web']];
 const setMode=m=>{mode=m;modes.forEach(([id,v])=>{const b=$('#'+id);if(b)b.setAttribute('aria-pressed',m===v)});applyFilter()};
 modes.forEach(([id,v])=>{const b=$('#'+id);if(b)b.onclick=()=>setMode(v)});
 function visibleRow(it){const e=it.e,q=$('#q').value.toLowerCase();
   const txt=(e.name+' '+(e.target||'')+' '+(e.error||'')+' '+(e.group||'')+' '+Object.values(e.params||{}).join(' ')).toLowerCase();
   return (!q||txt.includes(q))&&!(hideNoise&&isNoise(e))&&(mode!=='err'||e.kind==='error')&&!(mode==='act'&&e.kind==='log')
-    &&(mode!=='web'||isWeb(e))&&(mode!=='desk'||!isWeb(e))}
+    &&(mode!=='web'||isWeb(e))&&(mode!=='desk'||!isWeb(e))&&(!showComp||!$('#fComp').value||(e.component||'~main')===$('#fComp').value)}
 function applyFilter(){
   items.forEach(it=>{const ok=visibleRow(it);const hiddenByGroup=!!it.e.group&&[...closed].some(g=>it.e.group===g||it.e.group.startsWith(g+' / '));
-    it.row.hidden=!ok||hiddenByGroup;it.match=ok;it.seg.classList.toggle('dim',!ok)});
+    it.row.hidden=!ok||hiddenByGroup||insideShut(it.e);it.row.classList.toggle('shut',shut.has(it.e.seq));it.match=ok;it.seg.classList.toggle('dim',!ok)});
   list.querySelectorAll('.grp').forEach(g=>{const name=g.dataset.g;g.classList.toggle('closed',closed.has(name));
     g.hidden=!items.some(it=>it.match&&it.e.group&&(it.e.group===name||it.e.group.startsWith(name+' / ')))})}
 $('#q').addEventListener('input',applyFilter);
@@ -287,16 +310,17 @@ function select(i){if(i<0||i>=items.length)return;
   if(cur>=0){items[cur].row.setAttribute('aria-selected','false');items[cur].seg.classList.remove('on')}
   cur=i;const it=items[i],e=it.e;it.row.setAttribute('aria-selected','true');it.seg.classList.add('on');
   if(it.grp&&closed.size){[...closed].forEach(g=>{if(e.group===g||(e.group||'').startsWith(g+' / '))closed.delete(g)});applyFilter()}
+  if(insideShut(e)){for(let p=parentOf(e),n=0;p&&n<32;p=parentOf(p),n++)shut.delete(p.seq);applyFilter()}
   it.row.scrollIntoView({block:'nearest'});
   $('#empty').hidden=true;$('#step').hidden=false;
   const icon=isRecovered(e)?'<span style="color:var(--warn)">✗</span>':e.kind==='error'?'<span class="err">✗</span>':e.kind==='log'?'<span class="mut">•</span>':'<span style="color:var(--ok)">✓</span>';
   $('#stephead').innerHTML=`<h2>${icon} ${esc(e.name)} <span class="seq">#${e.seq}</span></h2>
     ${e.target?`<div class="target"><code>${esc(e.target)}</code><button id="cpTarget">Copy</button></div>`:''}
-    <div class="metaline">${isWeb(e)?'<span class="org web">WEB · Playwright</span>':''}${e.location?`<span title="Source location of the call">at ${esc(e.location)}</span>`:''}${e.group?`<span>Group: ${esc(e.group)}</span>`:''}<span>Start +${fmtMs(off(e))}</span>${e.kind!=='log'?`<span>Duration ${fmtMs(e.durationMs||0)}</span>`:''}${e.captureMs?`<span title="Screenshots and UI snapshot, not included in the duration">Capture ${fmtMs(e.captureMs)}${e.snapshotMs?` (UI tree ${fmtMs(e.snapshotMs)})`:''}</span>`:''}${diagSpans(e)}<span>${esc(new Date(e.start).toLocaleTimeString())}</span></div>
+    <div class="metaline">${compBadge(e)}${childOf(e)?`<span title="This step was joined from another trace">From ${esc(e.component)} (child trace "${esc(childOf(e).title)}")</span>`:''}${parentOf(e)?`<span>Inside <a href="#${e.parentSeq}">#${e.parentSeq} ${esc(parentOf(e).name)}</a></span>`:''}${isWeb(e)?'<span class="org web">WEB · Playwright</span>':''}${e.location?`<span title="Source location of the call">at ${esc(e.location)}</span>`:''}${e.group?`<span>Group: ${esc(e.group)}</span>`:''}<span>Start +${fmtMs(off(e))}</span>${e.kind!=='log'?`<span>Duration ${fmtMs(e.durationMs||0)}</span>`:''}${e.captureMs?`<span title="Screenshots and UI snapshot, not included in the duration">Capture ${fmtMs(e.captureMs)}${e.snapshotMs?` (UI tree ${fmtMs(e.snapshotMs)})`:''}</span>`:''}${diagSpans(e)}<span>${esc(new Date(e.start).toLocaleTimeString())}</span></div>
     ${e.error?`<div class="errbox"${isRecovered(e)?' style="color:var(--warn);background:var(--warn-bg)"':''}>${isRecovered(e)?'Recovered: ':''}${esc(e.error)}${e.causeSeq?` <a href="#${e.causeSeq}">(failed in step #${e.causeSeq})</a>`:''}</div>`:''}
     ${isWeb(e)&&pwTraces.length?`<div class="pwbox"><span>DOM snapshot, network and console for this browser step are in the Playwright trace.</span><button class="pwOpen">Open in Playwright Trace Viewer</button></div>`:''}`;
   copyBtn($('#cpTarget'),e.target);
-  $('#stephead').querySelectorAll('.pwOpen').forEach(b=>b.onclick=openPw);
+  $('#stephead').querySelectorAll('.pwOpen').forEach(b=>b.onclick=()=>openPw(pwOf(e)));
   seekVideo(Date.parse(e.start));
   $('#cursor').style.left=(off(e)/total*100)+'%';
   history.replaceState(null,'','#'+e.seq);
@@ -393,7 +417,8 @@ function infoTab(body){const m=D.meta;
     <tr><td>Log entries</td><td>${EV.length-steps}</td></tr><tr><td>Machine</td><td>${esc(m.machine||'—')}</td></tr><tr><td>OS</td><td>${esc(m.os||'—')}</td></tr>
     ${Object.keys(m.environment||{}).length?Object.entries(m.environment).map(([k,v])=>`<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join(''):''}
     ${warnings.map(w=>`<tr><td>Warning</td><td style="color:var(--warn)">${esc(w)}</td></tr>`).join('')}
-    <tr><td>Playwright traces</td><td>${(D.meta.playwrightTraces||[]).length?D.meta.playwrightTraces.map(p=>`${esc(p.file)} (${p.actions} actions${p.playwrightVersion?', Playwright '+esc(p.playwrightVersion):''})`).join('<br>'):'—'}</td></tr>
+    ${children.length?`<tr><td>Child traces</td><td>${children.map(c=>`${esc(c.component)} "${esc(c.title)}", ${esc(c.outcome||'unknown')}, ${c.steps} steps <a href="#${c.firstSeq}">#${c.firstSeq}</a>–<a href="#${c.lastSeq}">#${c.lastSeq}</a>${c.parentSeq!=null?`, run by <a href="#${c.parentSeq}">#${c.parentSeq}</a>`:''}${c.failureMessage?`<div class="mono err">${esc(c.failureMessage)}</div>`:''}`).join('<br>')}</td></tr>`:''}
+    <tr><td>Playwright traces</td><td>${(D.meta.playwrightTraces||[]).length?D.meta.playwrightTraces.map(p=>`${esc(p.file)}${p.title?' "'+esc(p.title)+'"':''} (${p.actions} actions${p.playwrightVersion?', Playwright '+esc(p.playwrightVersion):''})`).join('<br>'):'—'}</td></tr>
     <tr><td>Video</td><td>${segs.length?segs.map(sg=>esc(sg.v.file)+(sg.v.embedded?' (embedded)':'')).join('<br>'):'—'}</td></tr><tr><td>Format version</td><td>${esc(m.formatVersion)}</td></tr></table>`}
 
 // UI tree with screenshot picker
@@ -491,9 +516,11 @@ function pwFromZip(p,btn,msg){const dl=()=>{const l=document.createElement('a');
   if(/^https?:$/.test(location.protocol)){fetch(p.inTraceZip).then(r=>{if(!r.ok)throw new Error('HTTP '+r.status);return r.arrayBuffer()}).then(read).catch(()=>pick());return}
   pick();
   function pick(){const f=document.createElement('input');f.type='file';f.accept='.zip';f.onchange=()=>{if(f.files[0]){if(f.files[0].name!==p.inTraceZip)msg.textContent='Expected '+p.inTraceZip+'; trying anyway…';f.files[0].arrayBuffer().then(read,fail)}};f.click()}}
-function openPw(){
+function openPw(first){
   const name=p=>p.file.split('/').pop();
-  $('#pwlist').innerHTML=pwTraces.map((p,i)=>`<div><div class="row"><b>${esc(name(p))}</b><span class="mut">${p.actions} actions${p.playwrightVersion?' · Playwright '+esc(p.playwrightVersion):''}</span></div>
+  // The trace of the selected step first (several Playwright traces: one per child or per scenario step).
+  const list=first&&first.file?[first,...pwTraces.filter(p=>p!==first)]:pwTraces;
+  $('#pwlist').innerHTML=list.map(p=>[p,pwTraces.indexOf(p)]).map(([p,i])=>`<div><div class="row"><b>${esc(name(p))}</b>${p.title?` <span>"${esc(p.title)}"</span>`:''}${p===first&&list.length>1?' <span class="mut">(this step)</span>':''}<span class="mut">${p.actions} actions${p.playwrightVersion?' · Playwright '+esc(p.playwrightVersion):''}</span></div>
     <div class="row" style="margin-top:6px">${p.inTraceZip&&!p.blobUrl?`<button data-z="${i}" title="It is inside ${esc(p.inTraceZip)}, next to this report">1. Get trace from ${esc(p.inTraceZip)}</button>`:`<a download="${esc(name(p))}" href="${esc(pwBlobUrl(p))}"><button tabindex="-1">1. Download trace</button></a>`}
     <a href="https://trace.playwright.dev/" target="_blank" rel="noopener"><button tabindex="-1">2. Open trace.playwright.dev</button></a><span class="mut">and drop the file there (it stays in your browser)</span></div>
     ${p.inTraceZip?`<div class="row mut" id="pwmsg${i}" style="margin-top:6px">Kept in ${esc(p.inTraceZip)} next to this report; you may be asked to choose that file.</div>`:''}
@@ -501,7 +528,7 @@ function openPw(){
   $('#pwlist').querySelectorAll('button[data-c]').forEach(b=>copyBtn(b,$('#pwcmd'+b.dataset.c).textContent));
   $('#pwlist').querySelectorAll('button[data-z]').forEach(b=>b.onclick=()=>pwFromZip(pwTraces[+b.dataset.z],b,$('#pwmsg'+b.dataset.z)));
   pwDlg.hidden=false}
-if(pwTraces.length){$('#pwBtn').hidden=false;$('#pwBtn').onclick=openPw}
+if(pwTraces.length){$('#pwBtn').hidden=false;$('#pwBtn').onclick=()=>openPw(null)}
 $('#pwClose').onclick=()=>pwDlg.hidden=true;pwDlg.onclick=ev=>{if(ev.target===pwDlg)pwDlg.hidden=true};
 const help=$('#help');$('#helpBtn').onclick=()=>help.hidden=false;$('#helpClose').onclick=()=>help.hidden=true;help.onclick=ev=>{if(ev.target===help)help.hidden=true};
 document.addEventListener('keydown',ev=>{

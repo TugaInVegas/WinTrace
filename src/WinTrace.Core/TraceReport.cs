@@ -46,6 +46,10 @@ namespace WinTrace
             sb.Append("- Started: ").Append(meta.Started.ToString("u", inv)).Append(", duration ").Append(Secs(total))
               .Append(", ").Append(events.Count(e => e.Kind != "log")).Append(" steps")
               .Append(TraceAnalysis.FrameworkLabel(meta, events) is string fw && fw.Length > 0 ? ", " + fw : "").AppendLine();
+            foreach (var ch in meta.Children ?? new List<ChildTraceRef>())
+                sb.Append("- Child trace: **").Append(ch.Component).Append("** \"").Append(ch.Title).Append("\", ")
+                  .Append(ch.Outcome ?? "no outcome").Append(", ").Append(ch.Steps).Append(" steps (#").Append(ch.FirstSeq).Append("–#").Append(ch.LastSeq).Append(')')
+                  .Append(ch.ParentSeq is int ps ? $", run by step #{ps}" : "").AppendLine();
             foreach (var kv in meta.Context ?? new Dictionary<string, string>()) sb.Append("- ").Append(kv.Key).Append(": `").Append(kv.Value.Replace("`", "'")).AppendLine("`");
             if (traceFile != null) sb.Append("- Trace: `").Append(traceFile).AppendLine("`");
             if (htmlFile != null) sb.Append("- Viewer: `").Append(htmlFile).AppendLine("` (open in a browser)");
@@ -84,6 +88,7 @@ namespace WinTrace
                 if (step.Target != null) sb.Append(" `").Append(step.Target).Append('`');
                 if (step.Group != null) sb.Append(" (group: ").Append(step.Group).Append(')');
                 if (step.Origin == "web") sb.Append(" [web, Playwright]");
+                if (step.Component != null) sb.Append(" in the child trace of **").Append(step.Component).Append("**");
                 if (step.Location != null) sb.Append(", called from `").Append(step.Location).Append('`');
                 sb.Append(", ").Append(Off(step)).AppendLine().AppendLine();
                 // The failure message usually repeats the step's error: show it once.
@@ -219,7 +224,7 @@ namespace WinTrace
                 }
                 sb.Append("| ").Append(seq).Append(" | ").Append(status).Append(" | ").Append(Off(e)).Append(" | ")
                   .Append(duration).Append(" | ").Append(Cell(e.Group)).Append(" | ")
-                  .Append(e.Origin == "web" ? "[web] " : "").Append(Cell(name)).Append(" | ").Append(Cell(target)).AppendLine(" |");
+                  .Append(Cell(TraceAnalysis.Tag(e))).Append(Cell(name)).Append(" | ").Append(Cell(target)).AppendLine(" |");
             }
             sb.AppendLine();
 
@@ -275,7 +280,7 @@ namespace WinTrace
         /// missed and were handled, or both are the same log line.</summary>
         static bool SameNoise(TraceEvent prev, TraceEvent next, TraceMetadata meta, IReadOnlyList<TraceEvent> events)
         {
-            if (prev.Group != next.Group || prev.Origin != next.Origin) return false;
+            if (prev.Group != next.Group || prev.Origin != next.Origin || prev.Component != next.Component) return false;
             if (prev.Kind == "log" && next.Kind == "log") return prev.Name == next.Name && prev.ScreenshotAfter == null && next.ScreenshotAfter == null;
             return TraceAnalysis.IsRecoveredMiss(prev, meta, events) && TraceAnalysis.IsRecoveredMiss(next, meta, events);
         }

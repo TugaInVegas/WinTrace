@@ -93,4 +93,61 @@ public class JsonOutputTests
         Assert.Equal(1, hexit);
         Assert.Contains("not found", text);
     }
+
+    [Fact]
+    public void Merge_as_children_joins_another_projects_trace_under_the_running_step()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "wintrace-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var parent = new TraceRecorder(null, new WinTrace.TraceOptions { Title = "Order flow" });
+        var child = new TraceRecorder(null, new WinTrace.TraceOptions { Title = "Create invoice", Component = "Billing" });
+        try
+        {
+            parent.Step("run billing", null, () =>
+            {
+                System.Threading.Thread.Sleep(5);
+                child.Step("click", "By.Name: Save", () => throw new InvalidOperationException("not found"));
+            });
+        }
+        catch (InvalidOperationException) { }
+        parent.SetOutcome(true);
+        child.SetOutcome(true);
+        var p = parent.Save(Path.Combine(dir, "parent.zip"));
+        var c = child.Save(Path.Combine(dir, "child.zip"));
+        var output = Path.Combine(dir, "joined.zip");
+
+        var (exit, text) = RunCli("merge", p, c, "--as-children", "--out", output);
+        Assert.Equal(0, exit);
+        Assert.Contains(output, text);
+        var t = TraceReader.Read(output, null);
+        var click = t.Events.Single(e => e.Name == "click");
+        Assert.Equal("Billing", click.Component);
+        Assert.Equal(t.Events.Single(e => e.Name == "run billing").Seq, click.ParentSeq);
+        Assert.Single(t.Meta.Children);
+
+        var (_, diag) = RunCli("diagnose", output);
+        Assert.Contains("[Billing] click", diag);
+        var (_, json) = RunCli("summary", output, "--json");
+        using var doc = JsonDocument.Parse(json);
+        Assert.Equal("Billing", doc.RootElement.GetProperty("children")[0].GetProperty("component").GetString());
+    }
+
+    [Fact]
+    public void Merge_takes_the_value_of_screencast_as_an_option_not_a_file()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "wintrace-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var pw = Path.Combine(dir, "web.zip");
+        using (var zip = System.IO.Compression.ZipFile.Open(pw, System.IO.Compression.ZipArchiveMode.Create))
+        using (var w = new StreamWriter(zip.CreateEntry("trace.trace").Open()))
+            w.Write($"{{\"type\":\"context-options\",\"wallTime\":{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()},\"monotonicTime\":0}}\n" +
+                    "{\"type\":\"before\",\"callId\":\"call@1\",\"startTime\":0,\"class\":\"Frame\",\"method\":\"goto\",\"params\":{\"url\":\"http://x\"}}\n" +
+                    "{\"type\":\"after\",\"callId\":\"call@1\",\"endTime\":10}\n");
+        var output = Path.Combine(dir, "out.zip");
+
+        var (exit, text) = RunCli("merge", pw, "--screencast", "all", "--out", output);
+        Assert.True(exit == 0, text);
+        Assert.True(File.Exists(output), text);
+        Assert.DoesNotContain("all", TraceReader.Read(output, null).Meta.PlaywrightTraces.Select(p => p.File));
+    }
 }

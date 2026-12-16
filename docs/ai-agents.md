@@ -254,6 +254,14 @@ failed requests are on the same timeline, which often explains a later desktop f
 the original from `playwright/` in the zip and open it with `playwright.ps1 show-trace`. To get a Markdown report for
 a web-only test: `wintrace merge <playwright trace.zip>`.
 
+### Steps from other projects (child traces)
+
+A step shown as `[Billing] click` or `[Billing, web] click` belongs to a child trace: code from another project that
+the test called, joined under the step that ran it ([how](child-traces.md)). `diagnose` names the component and the
+step that ran it (`Seen: the step is in the child trace of Billing (..., run by step #4)`); the fix usually belongs
+in that project, not in the test. `summary --json` gives each step's `component` and `parentSeq` and lists
+`children[]`.
+
 ## Writing new tests with real locators
 
 Do not guess locators. With the application running under WinAppDriver (or an Appium server with

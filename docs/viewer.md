@@ -72,6 +72,15 @@ When a Playwright trace was merged ([how](playwright.md)), the timeline has two 
 **WEB** or **DESK** badge, the filters add **Desktop** and **Web**, and web steps show the test line that issued them.
 The **Playwright trace** button opens it in Playwright's trace viewer for DOM snapshots, network and console.
 
+## Nested steps and child traces
+
+Steps run inside another step (nested `Step` calls, or a [child trace](child-traces.md) joined under the step that
+ran it) are indented under it; click ▾ to fold them. Selecting a step unfolds what hides it. When the trace holds
+steps from more than one component, each step has a coloured badge with its component, the timeline marks it with a
+stripe of that colour, a **component** list filters the steps, and the step header says *From Billing (child trace
+"...")* and which step it ran inside. **Trace info** lists the child traces with their outcome and steps. With several
+Playwright traces, **Open in Playwright Trace Viewer** offers the selected step's trace first.
+
 ## Video
 
 The video is embedded in the HTML by default, so the file works on its own, also when opened from a CI test

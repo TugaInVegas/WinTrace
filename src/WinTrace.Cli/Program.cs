@@ -62,6 +62,10 @@ const string Usage = @"wintrace - inspect WinTrace traces and live Windows UI
       Playwright traces alone into a WinTrace trace. Writes the zip, the HTML report and the .md. Screencast
       frames no step uses are left out (one every 2 s is kept for the filmstrip); --screencast all keeps them.
 
+  wintrace merge <parent.zip> <child.zip> [<child.zip>...] --as-children [--component <name>] [--out <file.zip>]
+      Join traces recorded by other projects' tests while the parent ran (child traces): their steps go under
+      the parent step that was running, tagged with their project (--component, else the child's own).
+
   wintrace --version
 
 A folder argument picks the newest failed trace in it (searching subfolders). The HTML report can stand in for
@@ -203,7 +207,7 @@ int List()
         Console.WriteLine($"{(failed ? "FAIL" : "ok  ")}  {file.LastWriteTime:yyyy-MM-dd HH:mm}  {trace.Meta.Title}");
         if (failed)
             Console.WriteLine("      " + (outside ? (trace.Meta.Outcome == "aborted" ? TraceAnalysis.OutsideStepsText(trace.Meta, trace.Events) : "outside steps: " + (trace.Meta.FailureMessage ?? "(no message)"))
-                : $"#{step?.Seq} {(step?.Origin == "web" ? "[web] " : "")}{step?.Name} {step?.Target} — {step?.Error}"));
+                : $"#{step?.Seq} {(step == null ? "" : TraceAnalysis.Tag(step))}{step?.Name} {step?.Target} — {step?.Error}"));
         Console.WriteLine("      " + file.FullName);
     }
     return 0;
@@ -331,7 +335,7 @@ int Tail()
         foreach (var w in TraceAnalysis.EnvironmentWarnings(st.Meta)) Console.WriteLine("Environment: " + w);
         Console.WriteLine("Last steps:");
         foreach (var e in st.Events.Skip(Math.Max(0, st.Events.Count - 8)))
-            Console.WriteLine($"  {(e.Kind == "error" ? "FAIL" : e.Kind == "log" ? "log " : "ok  ")} #{e.Seq,-4} {e.DurationMs,7:F0}ms  {e.Group ?? "-"} | {(e.Origin == "web" ? "[web] " : "")}{e.Name} {e.Target}");
+            Console.WriteLine($"  {(e.Kind == "error" ? "FAIL" : e.Kind == "log" ? "log " : "ok  ")} #{e.Seq,-4} {e.DurationMs,7:F0}ms  {e.Group ?? "-"} | {TraceAnalysis.Tag(e)}{e.Name} {e.Target}");
         Console.WriteLine("(Desktop steps only: web steps from Playwright traces are merged when the test finishes.)");
         if (!follow) return 0;
         Thread.Sleep(2000);
@@ -343,7 +347,7 @@ static string AzdoEscape(string s) => s.Replace("%", "%AZP25").Replace("\r", "%0
 
 int Merge()
 {
-    var valueOptions = new[] { "--out", "--title" };
+    var valueOptions = new[] { "--out", "--title", "--component", "--screencast" };
     var inputs = args.Skip(1).Where((a, i) => !a.StartsWith("--") && !valueOptions.Contains(args[i])).ToList();
     if (inputs.Count == 0) { Console.Error.WriteLine("Give a WinTrace trace and/or Playwright traces.\n\n" + Usage); return 2; }
     foreach (var i in inputs) if (!File.Exists(i)) { Console.Error.WriteLine($"File not found: {i}"); return 2; }
@@ -371,10 +375,24 @@ int Merge()
             playwright = inputs;
         }
         if (Opt("--title") is string title) t.Meta.Title = title;
-        if (playwright.Count == 0) { Console.Error.WriteLine("Give at least one Playwright trace to merge."); return 2; }
+        if (args.Contains("--as-children"))
+        {
+            if (!IsWinTrace(inputs[0])) { Console.Error.WriteLine("With --as-children the first argument is the parent's WinTrace trace."); return 2; }
+            if (inputs.Count < 2) { Console.Error.WriteLine("Give at least one child trace to join."); return 2; }
+            foreach (var c in inputs.Skip(1))
+            {
+                if (!IsWinTrace(c)) { Console.Error.WriteLine($"{c} is not a WinTrace trace."); return 2; }
+                var r = ChildTraces.Merge(t, TraceReader.Read(c, null), Opt("--component"));
+                r.File = Path.GetFileName(c);
+                Console.Error.WriteLine($"Joined {Path.GetFileName(c)} as {r.Component}: {r.Steps} steps (#{r.FirstSeq}-#{r.LastSeq})"
+                    + (r.ParentSeq is int ps ? $" under step #{ps}" : " (no parent step was running)"));
+            }
+            playwright = new List<string>();
+        }
+        else if (playwright.Count == 0) { Console.Error.WriteLine("Give at least one Playwright trace to merge."); return 2; }
         foreach (var p in playwright)
         {
-            if (IsWinTrace(p)) { Console.Error.WriteLine($"{p} is a WinTrace trace; only the first argument can be one."); return 2; }
+            if (IsWinTrace(p)) { Console.Error.WriteLine($"{p} is a WinTrace trace; only the first argument can be one (add --as-children to join traces of other projects)."); return 2; }
             var r = PlaywrightTrace.Merge(t.Meta, t.Events, t.Resources, p, new WinTrace.TraceOptions().RedactParams,
                 Opt("--screencast") is "all" ? PlaywrightScreencast.All : PlaywrightScreencast.StepFrames);
             Console.Error.WriteLine($"Merged {Path.GetFileName(p)}: {r.Actions} web actions" + (r.PlaywrightVersion != null ? $" (Playwright {r.PlaywrightVersion})" : ""));
@@ -523,9 +541,10 @@ int Summary(LoadedTrace t)
             passed = !failed,
             failedSteps = failed ? errors.Count : 0,
             recoveredErrors = failed ? 0 : errors.Count,
+            children = t.Meta.Children.Count > 0 ? t.Meta.Children.Select(c => new { c.Component, c.Title, c.Outcome, c.ParentSeq, c.FirstSeq, c.LastSeq, c.Steps, c.Errors, c.File }) : null,
             steps = t.Events.Select(e => new
             {
-                e.Seq, e.Kind, e.Name, e.Target, e.Group, e.CauseSeq,
+                e.Seq, e.Kind, e.Name, e.Target, e.Group, e.CauseSeq, e.ParentSeq, e.Origin, e.Component,
                 offsetSeconds = Math.Round(Offset(t, e), 3),
                 durationMs = Math.Round(e.DurationMs, 1),
                 captureMs = e.CaptureMs is double c ? Math.Round(c, 1) : (double?)null,
@@ -548,7 +567,7 @@ int Summary(LoadedTrace t)
         var capture = e.CaptureMs is double c && c >= 1000 ? $"  (capture {c / 1000:F1}s)" : "";
         if (e.Diagnostics != null && e.Diagnostics.TryGetValue("appResponding", out var resp) && resp == "no") capture += "  [app not responding]";
         if (e.Kind == "error" && TraceAnalysis.IsRecoveredMiss(e, t.Meta, t.Events)) { status = "miss"; capture += "  [probe missed, recovered]"; }
-        Console.WriteLine($"{status} #{e.Seq,-3} +{Offset(t, e),7:F2}s {e.DurationMs,7:F0}ms  {e.Group ?? "-"} | {(e.Origin == "web" ? "[web] " : "")}{e.Name} {e.Target}{capture}");
+        Console.WriteLine($"{status} #{e.Seq,-3} +{Offset(t, e),7:F2}s {e.DurationMs,7:F0}ms  {e.Group ?? "-"} | {TraceAnalysis.Tag(e)}{e.Name} {e.Target}{capture}");
         if (e.Error != null) Console.WriteLine("       " + (e.CauseSeq is int cause ? $"(failed in #{cause}) " : "") + e.Error);
     }
     if (failed) Console.WriteLine($"\nWhy it failed and what to change: wintrace diagnose \"{args[1]}\"");
@@ -580,7 +599,7 @@ int Diagnose(LoadedTrace t)
         {
             schemaVersion = JsonSchemaVersion,
             d.Outcome, d.Cause, d.Confidence, d.Summary, d.Fix,
-            step = d.StepSeq, stepName = d.StepName, d.Target, d.Group, d.Location,
+            step = d.StepSeq, stepName = d.StepName, d.Target, d.Group, d.Component, d.Location,
             d.ErrorType, d.Error,
             evidence = d.Evidence.Count > 0 ? d.Evidence : null,
             d.LocatorFix,
@@ -679,7 +698,7 @@ int Inspect(LoadedTrace t)
         Console.WriteLine(JsonSerializer.Serialize(new
         {
             schemaVersion = JsonSchemaVersion,
-            e.Seq, e.Kind, e.Name, e.Target, e.Group, e.CauseSeq,
+            e.Seq, e.Kind, e.Name, e.Target, e.Group, e.CauseSeq, e.ParentSeq, e.Component,
             testOutcome = TestFailed(t) ? "failed" : "passed",
             failedOutsideSteps,
             failureMessage = t.Meta.FailureMessage,
@@ -725,6 +744,13 @@ int Inspect(LoadedTrace t)
     if (e.Target != null) Console.WriteLine($"Target:   {e.Target}");
     if (e.Group != null) Console.WriteLine($"Group:    {e.Group}");
     if (e.Origin == "web") Console.WriteLine("Origin:   web (Playwright trace; DOM, network and console are in the original under playwright/ in the zip)");
+    if (e.Component != null)
+    {
+        var ch = t.Meta.Children.FirstOrDefault(c => c.Component == e.Component && e.Seq >= c.FirstSeq && e.Seq <= c.LastSeq)
+            ?? t.Meta.Children.FirstOrDefault(c => c.Component == e.Component);
+        Console.WriteLine($"From:     {e.Component} (child trace{(ch != null ? $" \"{ch.Title}\"" : "")}{(e.ParentSeq is int ps ? $", inside step #{ps}" : "")})");
+    }
+    else if (e.ParentSeq is int ps) Console.WriteLine($"Inside:   step #{ps}");
     if (e.Location != null) Console.WriteLine($"Called:   {e.Location}");
     Console.WriteLine($"Time:     +{Offset(t, e):F2}s, took {e.DurationMs:F0} ms"
         + (e.CaptureMs is double cap ? $" (+{cap:F0} ms capture{(e.SnapshotMs is double snap ? $", UI tree {snap:F0} ms" : "")})" : ""));

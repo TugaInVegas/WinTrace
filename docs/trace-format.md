@@ -32,7 +32,11 @@ The HTML report holds the same trace (`const D=` in its script), and `TraceReade
 | `context` | object | Test context set with `SetContext` (environment, record ids...), string values. |
 | `failureMessage` | string? | Failure message reported with the outcome. |
 | `environment` | object | Desktop environment: `screen`, `monitors`, `scaling`, `session`, `interactive`, `desktop` (input desktop at the start; `Winlogon` = lock screen) and `desktopAtEnd`, when known. |
-| `playwrightTraces` | array | Merged Playwright traces: `{ file, playwrightVersion?, actions, frames, originalBytes? }`. `frames` = screencast frames kept; `originalBytes` = size before unused frames were left out (absent when kept whole). |
+| `traceId` | string? | Unique id of this trace (child traces name their parent by it). |
+| `component` | string? | `TraceOptions.Component`: the project or part of the system that recorded the trace. |
+| `parentTraceId`, `parentStepSeq` | string?, int? | Set on a trace saved by a child process: the trace and step that ran it. |
+| `children` | array | Child traces joined into this one ([child-traces.md](child-traces.md)): `{ component, title, outcome?, failureMessage?, traceId?, parentSeq?, firstSeq, lastSeq, steps, errors, started, stopped?, file?, context }`. `parentSeq` = the step that ran it; `firstSeq`..`lastSeq` = the range of its steps. |
+| `playwrightTraces` | array | Merged Playwright traces: `{ file, title?, playwrightVersion?, actions, frames, originalBytes? }`. `title` = the title given when tracing started. `frames` = screencast frames kept; `originalBytes` = size before unused frames were left out (absent when kept whole). |
 | `videos` | array | Segments: `{ file, started, durationSeconds? }`, the path in the zip, the instant the recording started and its length when known. |
 | `machine`, `os` | string | Where the trace was recorded. |
 
@@ -55,7 +59,9 @@ The HTML report holds the same trace (`const D=` in its script), and `TraceReade
 | `location` | string? | Source location that issued the call: for WinTrace steps, the user frames innermost first (`UiHelpers.cs:120 ← CustomerTests.cs:42`); for web steps, Playwright's call site. |
 | `causeSeq` | int? | The step failed because a nested step (`seq` = this value) failed with the same exception; it shares that step's capture and is not a separate failure. |
 | `captureMs`, `snapshotMs` | number? | Time spent on screenshots and UI tree for this step, and the UI tree part of it. Not included in `durationMs`. |
-| `diagnostics` | object? | What was observed around the step: `screen` (`unchanged`/`changed`), `appResponding` (`yes`/`no`), `appCpu` (per core: `100%` = one core busy, e.g. `93%`), `appRunning`, and keys added by custom sources. |
+| `diagnostics` | object? | What was observed around the step: `screen` (`unchanged`/`changed`), `appResponding` (`yes`/`no`), `appCpu` (per core: `100%` = one core busy, e.g. `93%`), `appRunning`, `playwright trace` (on a failed web action: the Playwright trace in the zip that holds it), and keys added by custom sources. |
+| `parentSeq` | int? | The step this one ran inside: a nested `Step` call, or the step that ran a child trace. Absent at the top level. |
+| `component` | string? | For steps of a child trace (or recorded inside `Component(name)`): the component they belong to. |
 | `minor` | bool? | Low-signal step: a `Capture.None` probe or a Playwright internal query (`isVisible`, `queryCount`, ...). Viewers may hide it unless the test failed in it. |
 
 UI trees captured by `AppiumTraceSource` can contain `ProcessWindow` elements at the root: other visible top-level
