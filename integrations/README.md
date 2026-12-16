@@ -6,7 +6,7 @@ Two skills that teach Claude Code to work with desktop UI tests through WinTrace
 
 | Skill | Use |
 |---|---|
-| [`debug-ui-test`](claude-code/skills/debug-ui-test/SKILL.md) | Find out why a desktop UI test failed from its trace (Markdown report, screenshot, `wintrace inspect`), then fix it. |
+| [`debug-ui-test`](claude-code/skills/debug-ui-test/SKILL.md) | Find out why a desktop UI test failed from its trace (`wintrace diagnose`, Markdown report, screenshot, `wintrace inspect`), then fix it. |
 | [`write-ui-test`](claude-code/skills/write-ui-test/SKILL.md) | Write a new desktop test with locators read from the running app (`wintrace snapshot`), following the project's patterns. |
 
 Install them in a test project by copying the folders into its `.claude/skills/`:

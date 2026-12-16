@@ -6,7 +6,7 @@ contract.
 
 ## Versioning
 
-`report`, `summary`, `inspect` and `snapshot` print one object whose first field is `schemaVersion`:
+`report`, `diagnose`, `summary`, `inspect` and `snapshot` print one object whose first field is `schemaVersion`:
 
 ```json
 { "schemaVersion": 1, ... }
@@ -29,8 +29,9 @@ if ($s.schemaVersion -ne 1) { throw "Unexpected wintrace JSON version $($s.schem
 | Command | Main fields |
 |---|---|
 | `list` | Array of `{ file, title, outcome, failingStep, error, ... }`, newest first. |
+| `diagnose` | One line, nulls left out (fewer tokens): `outcome`, `cause`, `confidence` (`high` / `medium` / `low`), `summary`, `fix`, `step`, `stepName`, `target`, `group`, `location`, `errorType`, `error`, `evidence[]`, `locatorFix` (`callSite`, `old`, `new`, `oldValue`, `newValue`, `property`, `unique`, `matches`, `score`), `ui` (the part of the UI tree that matters, refs like `e15`), `uiElements`, `screenshot`, `capturedBySeq`, `next[]`. `cause` codes are listed in [ai-agents.md](ai-agents.md#debugging-a-failed-test-from-its-trace); new codes may be added. Exit code 1 when the test failed. |
 | `summary` | `title`, `outcome` (`passed` / `failed` / `aborted`), `failureMessage`, `failedSteps`, `recoveredErrors`, `missedProbes`, `steps[]` (`seq`, `kind`, `name`, `target`, `group`, `durationMs`, `error`, ...). Exit code 1 when the test failed. |
-| `inspect` | The step (default: the one where the test failed): `error`, `errorDetail`, `location`, `params`, `diagnostics`, `previousStep`, `otherWindows[]`, `similarElements[]`, `uiTree` (with `--tree`). |
+| `inspect` | The step (default: the one where the test failed): `error`, `errorDetail`, `location`, `params`, `diagnostics`, `previousStep`, `otherWindows[]`, `similarElements[]`, `uiTree` (with `--tree`), `diagnosis` (`cause`, `confidence`, `summary`, `fix`, `locatorFix`; for the failing step). |
 | `report` | `report` (path of the .md), `traces`, `failed`, `clusters[]` (failures grouped by cause, each with `tests[]`), `failedWithoutTrace`, `passingAgain`, `trx`. |
 | `snapshot` | `sessionId`, `elementCount`, `elements[]` or `matches[]` (with `--find`), `verify[]` (with `--verify`). |
 

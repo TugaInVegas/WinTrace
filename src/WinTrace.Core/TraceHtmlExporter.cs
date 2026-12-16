@@ -86,7 +86,12 @@ namespace WinTrace
             }
             var warnings = TraceAnalysis.EnvironmentWarnings(meta);
             var framework = TraceAnalysis.FrameworkLabel(meta, evs);
-            var data = JsonSerializer.Serialize(new { meta, events = evs, resources = res, warnings, framework }, opts)
+            var diagnosis = TraceAnalysis.IsFailed(meta, evs) || meta.Outcome == "aborted" ? TraceAnalysis.Diagnose(meta, evs, resource) : null;
+            var data = JsonSerializer.Serialize(new
+            {
+                meta, events = evs, resources = res, warnings, framework,
+                diagnosis = diagnosis == null ? null : new { diagnosis.Cause, diagnosis.Confidence, diagnosis.Summary, diagnosis.Fix, diagnosis.StepSeq }
+            }, opts)
                 .Replace("</", "<\\/");
 
             string template;

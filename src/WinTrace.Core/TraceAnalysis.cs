@@ -22,6 +22,14 @@ namespace WinTrace
         public int? Height { get; set; }
         /// <summary>The element that holds this one in the tree, or null for the root (set by <see cref="TraceAnalysis.ParseTree"/>).</summary>
         public UiElement? Parent { get; set; }
+        /// <summary>From the snapshot's <c>IsEnabled</c> attribute; null when the snapshot does not say.</summary>
+        public bool? IsEnabled { get; set; }
+        /// <summary>From the snapshot's <c>IsOffscreen</c> attribute; null when the snapshot does not say.</summary>
+        public bool? IsOffscreen { get; set; }
+        /// <summary>From the snapshot's <c>HasKeyboardFocus</c> attribute; null when the snapshot does not say.</summary>
+        public bool? HasKeyboardFocus { get; set; }
+        /// <summary>The element's position in the parsed tree (0 = root): the <c>e</c> number of its ref, as in <c>e12</c>.</summary>
+        public int Index { get; set; }
 
         /// <summary>One line such as <c>Button Name="Save" AutomationId="btnSave"</c>.</summary>
         public string Describe()
@@ -69,7 +77,7 @@ namespace WinTrace
     /// <summary>
     /// Text-only analysis of traces, for consoles, CI logs and AI agents that cannot use the HTML viewer.
     /// </summary>
-    public static class TraceAnalysis
+    public static partial class TraceAnalysis
     {
         /// <summary>
         /// Problems in the recorded desktop environment that commonly break UI automation or the viewer's highlights:
@@ -196,6 +204,10 @@ namespace WinTrace
             return list;
         }
 
+        static bool? B(string? v) => v == null ? (bool?)null
+            : string.Equals(v, "true", StringComparison.OrdinalIgnoreCase) ? true
+            : string.Equals(v, "false", StringComparison.OrdinalIgnoreCase) ? false : (bool?)null;
+
         static void Walk(XElement e, int depth, UiElement? parent, List<UiElement> list)
         {
             string? A(string n) => (string?)e.Attribute(n);
@@ -203,7 +215,9 @@ namespace WinTrace
             var el = new UiElement
             {
                 Tag = e.Name.LocalName, Name = A("Name"), AutomationId = A("AutomationId"), ClassName = A("ClassName"),
-                Depth = depth, X = I("x"), Y = I("y"), Width = I("width"), Height = I("height"), Parent = parent
+                Depth = depth, X = I("x"), Y = I("y"), Width = I("width"), Height = I("height"), Parent = parent,
+                IsEnabled = B(A("IsEnabled")), IsOffscreen = B(A("IsOffscreen")), HasKeyboardFocus = B(A("HasKeyboardFocus")),
+                Index = list.Count
             };
             list.Add(el);
             foreach (var c in e.Elements()) Walk(c, depth + 1, el, list);

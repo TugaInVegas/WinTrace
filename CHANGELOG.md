@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- `wintrace diagnose <trace|folder> [--json] [--max-tokens N]`: why a test failed and what to change, in a few
+  hundred tokens. A cause code (`locator-typo`, `element-ambiguous`, `timing`, `element-disabled`,
+  `element-offscreen`, `other-window`, `no-effect`, `element-missing`, `app-busy`, `app-crashed`, `driver-lost`,
+  `environment`, `assertion`, `stale-element`, `web-step`, ...), a confidence, a one-sentence fix, the error, the
+  facts behind it, and only the part of the UI tree that matters, with element refs (`e15`). For a mistyped locator,
+  `locatorFix` gives the value to replace, the new value and the file and line. Also `TraceAnalysis.Diagnose` and
+  `TraceAnalysis.FocusedTree` in Core.
+- The `.md` report and the HTML viewer open with the same diagnosis; `inspect` prints the cause and fix first and
+  `inspect --json` has a `diagnosis` field.
+- `UiElement` reads `IsEnabled`, `IsOffscreen` and `HasKeyboardFocus` from the snapshot, and has its `Index` in the tree.
+
+### Changed
+- The `.md` of a failed test is much smaller for agents (about a third on a typical trace): the UI tree shows only the
+  part that matters (the whole tree is `wintrace inspect --tree` or the viewer), the error is not repeated when the
+  failure message already has it, the stack trace leaves out System, Microsoft, Selenium/Appium and WinTrace frames,
+  probe steps that passed are counted instead of listed, and a long test shows its first steps and the 25 before
+  the failure.
+- `inspect` text lists similar elements with the locator checked against the UI tree, like the `.md`.
+- `summary` points to `wintrace diagnose` for a failed test.
+
 ## 0.9.0
 
 ### Added
