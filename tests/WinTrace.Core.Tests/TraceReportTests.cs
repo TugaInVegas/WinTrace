@@ -32,7 +32,9 @@ public class TraceReportTests
         Assert.Contains("Step #1 **click** `By.AccessibilityId: btnSubmitt` (group: Submit)", text);
         Assert.Contains("`MobileBy.AccessibilityId(\"btnSubmit\")`", text);
         Assert.Contains("Screenshot at the failure: `" + Path.GetFileName(png) + "`", text);
-        Assert.Contains("UI tree at the failure", text);
+        Assert.Contains("## Diagnosis", text);
+        Assert.Contains("UI at the failure, the part that matters", text);
+        Assert.DoesNotContain("UI tree at the failure", text);
         Assert.Contains("wintrace inspect", text);
     }
 

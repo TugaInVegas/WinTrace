@@ -41,7 +41,7 @@ run `wintrace recover <folder>`, which writes a `*_aborted` trace up to the step
 
 ## A step failed although it ran: was the app busy?
 
-Look at the step's diagnostics (Details tab, `wintrace inspect`): *App not responding* or a high *App CPU* means
+Run `wintrace diagnose` first (it names the cause from these facts), or look at the step's diagnostics (Details tab, `wintrace inspect`): *App not responding* or a high *App CPU* means
 the app was busy, so wait for the app to be ready (a loading indicator to disappear, an element to be enabled)
 rather than changing the locator. *Screen unchanged* on the action right before the failure means that action
 (often a click that opens a menu) did not take effect. Other windows of the app listed in the `.md` and `inspect`

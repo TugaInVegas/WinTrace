@@ -22,14 +22,36 @@ It groups failures by cause and marks each one new, recurring or intermittent; w
 
 ## 2. Read the failure
 
-1. Read the `.md` next to the trace: outcome, failing step, error, UI elements similar to the locator that failed,
-   the step list and the UI tree at the failure.
-2. Look at the failure screenshot (the image file named like the trace).
-3. Each step records the code that issued it ("called from" in the `.md`, `Called:` in `inspect`): open that file and line.
-4. For more: `wintrace inspect <zip or folder>`; `--tree` prints the UI tree, `--extract <dir> --all` saves every
+1. Run `wintrace diagnose <zip or folder>` first. It gives the cause code, the fix (for a mistyped locator: the
+   value to replace and the file and line), the error and only the UI that matters (refs like `e15`), in a few
+   hundred tokens. When its confidence is `high`, act on it without reading further.
+2. Otherwise, or to confirm: open the code at `Code:`, look at the failure screenshot (the image file named like the
+   trace), and read the `.md` next to the trace (the same diagnosis on top, then the steps that led to the failure).
+3. For more: `wintrace inspect <zip or folder>`; `--tree` prints the whole UI tree, `--extract <dir> --all` saves every
    step's screenshots, `--step <n>` shows another step, `--json` gives structured output.
 
 ## 3. Decide the cause
+
+`diagnose` cause codes:
+
+| Cause | What it means | Usual fix |
+|---|---|---|
+| `locator-typo` | No element matches; one is a close match (typo or renamed AutomationId/Name). | Apply `locatorFix`: replace `oldValue` with `newValue` at `callSite`; check with `snapshot --verify`. |
+| `element-ambiguous` | The locator matches several elements; the lookup may have taken another. | Use the unique locator given, or scope to the container. |
+| `timing` | The element was there when the failure was captured: it appeared after the lookup gave up. | An explicit wait for it, not a longer sleep. |
+| `element-disabled` / `element-offscreen` / `element-not-interactable` | Found, but disabled, off screen, or covered. | Wait for it to be enabled / scroll it into view / close what covers it. |
+| `other-window` | Not in the window the driver searched; the app had another window open. | Handle or switch to that window (dialog, popup). |
+| `no-effect` | Never appeared, and the step before did not change the screen. | Fix that earlier step (wait before clicking, or click something else). |
+| `element-missing` | Nothing in the UI is or resembles it. | Look at the screenshot: another page or tab, or a step that did not run. |
+| `app-busy` / `app-crashed` | The app was not responding or busy / had exited. | Wait for the app / look for a crash; not a locator problem. |
+| `driver-lost` | The WinAppDriver/Appium session was gone. | Check the driver and teardown; not a locator problem. |
+| `environment` | Locked or non-interactive desktop. | Fix the machine; not the test. |
+| `assertion` | Every step passed; a check after them failed. | Compare the expected value with the last screenshot. |
+| `stale-element` | The element was rebuilt after it was found. | Find it again right before using it. |
+| `web-step` | A Playwright step failed. | Read the error and browser lines; open the Playwright trace for DOM and network. |
+| `no-locator` / `step-error` / `aborted` | No locator recorded / another exception / the run stopped. | Read the error and the code at `location`. |
+
+When the diagnosis is `low` confidence or `unknown`, use the evidence:
 
 | Evidence | Likely cause | Fix |
 |---|---|---|

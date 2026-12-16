@@ -134,10 +134,51 @@ run them, say so and leave verification steps for the user.
 
 ## Debugging a failed test from its trace
 
-Every failed test leaves, next to its `*_failed.zip`:
+**Start with `wintrace diagnose <trace.zip|folder>`.** It answers in about 300 to 900 tokens what the rest of the
+trace says in thousands: the cause (a stable code such as `locator-typo`, `timing` or `other-window`), how sure it
+is, the fix (for a mistyped locator, the exact value to replace and the file and line), the error, and only the part
+of the UI tree that matters, with refs like `e15`:
 
-- `*_failed.md`: outcome, failing step, error, UI elements similar to the locator that failed (with suggested
-  locators), stack trace, every step and the UI tree at the failure. **Read this first**; no tool needed.
+```
+FAILED  step #65 click By.AccessibilityId: btnSav  (group: Save)
+Code:     OrderPage.cs:45 ← EditOrderTests.cs:31
+Cause:    locator-typo (high) - No element has "btnSav"; the closest is Button "Save" id=btnSave (e15) (86% alike).
+Fix:      Replace "btnSav" with "btnSave" in OrderPage.cs:45 (MobileBy.AccessibilityId("btnSave") is unique in this window).
+Error:    NoSuchElementException: An element could not be located on the page using the given search parameters.
+UI at the failure (256 elements; the part that matters):
+e0 Window "Orders" id=OrdersWindow
+  e12 ToolBar id=toolbar
+    e14 Button "Open" id=btnOpen
+    e15 Button "Save" id=btnSave  <- 86% match
+    ... 4 more
+More:     wintrace snapshot --window <title> --verify "accessibilityid=btnSave" (check the fix on the live app)
+More:     wintrace inspect <file> --step 65 (stack trace, timings; --extract <dir> for the screenshot, --tree for all 256 UI elements)
+```
+
+`--json` gives the same as one line (`cause`, `confidence`, `summary`, `fix`, `locatorFix` with `oldValue`, `newValue`,
+`callSite`, `ui`, `evidence[]`, `next[]`); `--max-tokens <n>` sets the size of the UI part (default 600). Open the
+screenshot or the full tree only when the diagnosis is not enough.
+
+| Cause | What it means | Usual fix |
+| `locator-typo` | No element matches; one is a close match (typo or renamed AutomationId/Name). | Apply `locatorFix`: replace `oldValue` with `newValue` at `callSite`; check with `snapshot --verify`. |
+| `element-ambiguous` | The locator matches several elements; the lookup may have taken another. | Use the unique locator given, or scope to the container. |
+| `timing` | The element was there when the failure was captured: it appeared after the lookup gave up. | An explicit wait for it, not a longer sleep. |
+| `element-disabled` / `element-offscreen` / `element-not-interactable` | Found, but disabled, off screen, or covered. | Wait for it to be enabled / scroll it into view / close what covers it. |
+| `other-window` | Not in the window the driver searched; the app had another window open. | Handle or switch to that window (dialog, popup). |
+| `no-effect` | Never appeared, and the step before did not change the screen. | Fix that earlier step (wait before clicking, or click something else). |
+| `element-missing` | Nothing in the UI is or resembles it. | Look at the screenshot: another page or tab, or a step that did not run. |
+| `app-busy` / `app-crashed` | The app was not responding or busy / had exited. | Wait for the app / look for a crash; not a locator problem. |
+| `driver-lost` | The WinAppDriver/Appium session was gone. | Check the driver and teardown; not a locator problem. |
+| `environment` | Locked or non-interactive desktop. | Fix the machine; not the test. |
+| `assertion` | Every step passed; a check after them failed. | Compare the expected value with the last screenshot. |
+| `stale-element` | The element was rebuilt after it was found. | Find it again right before using it. |
+| `web-step` | A Playwright step failed. | Read the error and browser lines; open the Playwright trace for DOM and network. |
+| `no-locator` / `step-error` / `aborted` | No locator recorded / another exception / the run stopped. | Read the error and the code at `location`. |
+
+Every failed test also leaves, next to its `*_failed.zip`:
+
+- `*_failed.md`: the same diagnosis at the top, then the failing step, error, similar elements, the test's own
+  stack frames, and the steps that led to the failure. No tool needed.
 - `*_failed.png` (or `.jpg`): the screenshot at the failure, for agents that can read images.
 
 Each step records the code that issued it (`UiHelpers.cs:120 ← CustomerPage.cs:55 ← CustomerTests.cs:42`), so
@@ -156,6 +197,7 @@ For more, install the CLI once: `dotnet tool install -g WinTrace.Cli`. Every com
 folder** (it then uses the newest failed trace under it).
 
 ```
+wintrace diagnose <trace.zip|folder>       # why it failed and what to change: read this first
 wintrace list TestResults --failed         # failed traces after a run, newest first, with the failing step
 wintrace summary <trace.zip|folder>        # every step, FAIL marks, exit code 1 if the test failed
 wintrace inspect <trace.zip>               # the step where the test failed, in detail

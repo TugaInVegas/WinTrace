@@ -29,12 +29,43 @@ public class JsonOutputTests
         try { s.Recorder.Step("click", "By.Name: Save", () => throw new InvalidOperationException("not found")); } catch (InvalidOperationException) { }
         var zip = s.Finish(testFailed: true).Single(f => f.EndsWith(".zip"));
 
-        foreach (var command in new[] { "summary", "inspect" })
+        foreach (var command in new[] { "summary", "inspect", "diagnose" })
         {
             var (exit, output) = RunCli(command, zip, "--json");
             Assert.True(exit is 0 or 1, $"{command} exited with {exit}");
             using var doc = JsonDocument.Parse(output);
             Assert.Equal(1, doc.RootElement.GetProperty("schemaVersion").GetInt32());
         }
+    }
+
+    [Fact]
+    public void Diagnose_gives_the_cause_and_fix_in_a_few_hundred_tokens()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "wintrace-tests", Guid.NewGuid().ToString("N"));
+        var s = new TraceSession("Diagnose_Test", new TreeSource(), dir) { WriteHtml = false };
+        try { s.Recorder.Step("click", "By.AccessibilityId: btnSav", () => throw new InvalidOperationException("An element could not be located on the page using the given search parameters.")); }
+        catch (InvalidOperationException) { }
+        var zip = s.Finish(testFailed: true).Single(f => f.EndsWith(".zip"));
+
+        var (exit, text) = RunCli("diagnose", zip);
+        Assert.Equal(1, exit);
+        Assert.Contains("Cause:    locator-typo (high)", text);
+        Assert.Contains("Replace \"btnSav\" with \"btnSave\"", text);
+        Assert.Contains("--verify \"accessibilityid=btnSave\"", text);
+        Assert.True(text.Length < 2000, $"diagnose printed {text.Length} characters");
+
+        var (_, json) = RunCli("diagnose", zip, "--json");
+        using var doc = JsonDocument.Parse(json);
+        Assert.Equal("locator-typo", doc.RootElement.GetProperty("cause").GetString());
+        Assert.Equal("btnSave", doc.RootElement.GetProperty("locatorFix").GetProperty("newValue").GetString());
+        Assert.False(doc.RootElement.TryGetProperty("ui", out var ui) && ui.ValueKind == JsonValueKind.Null, "nulls are left out");
+    }
+
+    sealed class TreeSource : ITraceSource
+    {
+        public byte[]? CaptureScreenshot() => new byte[] { 0x89, 0x50, 0x4E, 0x47, 1 };
+        public string? CaptureSnapshot() =>
+            "<Window Name=\"Orders\" AutomationId=\"main\"><ToolBar AutomationId=\"toolbar\"><Button Name=\"New\" AutomationId=\"btnNew\"/>" +
+            "<Button Name=\"Save\" AutomationId=\"btnSave\" IsEnabled=\"True\"/></ToolBar></Window>";
     }
 }

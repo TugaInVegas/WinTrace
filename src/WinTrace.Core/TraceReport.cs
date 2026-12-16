@@ -47,6 +47,23 @@ namespace WinTrace
                 sb.AppendLine("> Recovered from the live trace of a test that did not finish. Web steps (merged Playwright traces) and the " +
                     "video are added when a test finishes, so this trace has neither; screenshots, steps and context are complete up to where it stopped.").AppendLine();
 
+            Diagnosis? diagnosis = null;
+            if (failed || aborted)
+            {
+                diagnosis = TraceAnalysis.Diagnose(meta, events, resource);
+                sb.AppendLine("## Diagnosis").AppendLine();
+                sb.Append("**Cause:** `").Append(diagnosis.Cause).Append("` (").Append(diagnosis.Confidence).Append(" confidence). ").AppendLine(diagnosis.Summary).AppendLine();
+                if (diagnosis.Fix.Length > 0) sb.Append("**Fix:** ").AppendLine(diagnosis.Fix).AppendLine();
+                foreach (var ev in diagnosis.Evidence) sb.Append("- Seen: ").AppendLine(ev);
+                if (diagnosis.Evidence.Count > 0) sb.AppendLine();
+                if (diagnosis.Ui.Length > 0)
+                {
+                    sb.Append("UI at the failure, the part that matters (").Append(diagnosis.UiElements).Append(" elements in all")
+                      .Append(traceFile != null ? $"; every element: `wintrace inspect \"{traceFile}\" --tree`" : "").AppendLine("):").AppendLine()
+                      .AppendLine("```").Append(diagnosis.Ui.TrimEnd()).AppendLine().AppendLine("```").AppendLine();
+                }
+            }
+
             if (step != null && (failed || errors.Count > 0))
             {
                 var captured = TraceAnalysis.CaptureFor(step, events);
@@ -60,11 +77,15 @@ namespace WinTrace
                 if (step.Origin == "web") sb.Append(" [web, Playwright]");
                 if (step.Location != null) sb.Append(", called from `").Append(step.Location).Append('`');
                 sb.Append(", ").Append(Off(step)).AppendLine().AppendLine();
-                if (step.Error != null) sb.Append("Error: `").Append(step.Error.Replace("`", "'")).AppendLine("`").AppendLine();
+                // The failure message usually repeats the step's error: show it once.
+                if (step.Error != null && !(meta.FailureMessage != null && meta.FailureMessage.IndexOf(StripType(step.Error), StringComparison.Ordinal) >= 0))
+                    sb.Append("Error: `").Append(step.Error.Replace("`", "'")).AppendLine("`").AppendLine();
 
                 var snapshot = Text(captured.Snapshot);
                 var locator = step.Kind == "error" ? TraceAnalysis.GuessLocator(detailFrom, events) : null;
                 var similar = locator != null ? TraceAnalysis.FindSimilar(snapshot, locator) : Array.Empty<SimilarElement>();
+                // A close match makes the weak ones noise.
+                if (similar.Any(s => s.Score >= 0.7)) similar = similar.Where(s => s.Score >= 0.7).ToList();
                 if (similar.Count > 0)
                 {
                     sb.Append("UI elements similar to `").Append(TraceAnalysis.LocatorValue(locator)).AppendLine("` (possible typo or renamed element):").AppendLine();
@@ -85,7 +106,7 @@ namespace WinTrace
                     sb.Append("Screenshot and UI tree were captured by the enclosing step #").Append(captured.Seq).Append(" (").Append(captured.Name).AppendLine(").").AppendLine();
                 if (detailFrom.ErrorDetail != null)
                     sb.AppendLine("<details><summary>Stack trace</summary>").AppendLine().AppendLine("```")
-                      .AppendLine(detailFrom.ErrorDetail.TrimEnd()).AppendLine("```").AppendLine().AppendLine("</details>").AppendLine();
+                      .AppendLine(UserFrames(detailFrom.ErrorDetail.TrimEnd())).AppendLine("```").AppendLine().AppendLine("</details>").AppendLine();
 
                 var others = TraceAnalysis.ParseTree(snapshot).Where(e => e.Tag == "ProcessWindow").ToList();
                 if (others.Count > 0)
@@ -107,7 +128,9 @@ namespace WinTrace
                     notes.Add($"the app was not responding after the previous step (#{previous.Seq})");
                 if (notes.Count > 0) sb.Append("Observed: ").Append(string.Join("; ", notes)).AppendLine(".").AppendLine();
 
-                if (snapshot != null)
+                // A failed test shows the part of the tree that matters under Diagnosis; the whole tree costs an agent
+                // thousands of tokens and is one command away.
+                if (snapshot != null && (diagnosis == null || diagnosis.Ui.Length == 0))
                 {
                     var tree = TraceAnalysis.CompactTree(snapshot, 250);
                     sb.AppendLine("<details><summary>UI tree at the failure</summary>").AppendLine().AppendLine("```")
@@ -120,24 +143,48 @@ namespace WinTrace
             if (misses > 0) sb.Append(misses).AppendLine(misses == 1
                 ? " step marked *missed (recovered)* is a probe (`Capture.None`) that threw and was handled; it is not where the test failed."
                 : " steps marked *missed (recovered)* are probes (`Capture.None`) that threw and were handled; they are not where the test failed.").AppendLine();
-            sb.AppendLine("| # | | Time | Duration | Group | Step | Target / message |").AppendLine("|---|---|---|---|---|---|---|");
             // Runs of the same noise (probes that missed and were handled, a repeated log line) become one row,
             // so the table stays short and the failure is easy to find.
             var rows = new List<List<TraceEvent>>();
+            // In a failed test, probes that passed say nothing about the failure: leave them out and count them.
+            var quietProbes = failed ? events.Count(e => e.Kind != "error" && TraceAnalysis.IsNoise(e, meta, events)) : 0;
+            if (quietProbes > 0)
+                sb.Append(quietProbes).AppendLine(" probe steps (`Capture.None`) that passed are left out; the viewer and `wintrace summary` show every step.").AppendLine();
             foreach (var e in events)
             {
+                if (quietProbes > 0 && e.Kind != "error" && TraceAnalysis.IsNoise(e, meta, events)) continue;
                 var last = rows.Count > 0 ? rows[rows.Count - 1] : null;
                 if (last != null && SameNoise(last[last.Count - 1], e, meta, events)) last.Add(e);
                 else rows.Add(new List<TraceEvent> { e });
             }
+            sb.AppendLine("| # | | Time | Duration | Group | Step | Target / message |").AppendLine("|---|---|---|---|---|---|---|");
             const int maxRows = 300, headRows = 50;
-            var shown = rows.Count <= maxRows ? rows.Cast<List<TraceEvent>?>().ToList()
-                : rows.Take(headRows).Cast<List<TraceEvent>?>().Append(null).Concat(rows.Skip(rows.Count - (maxRows - headRows))).ToList();
-            foreach (var row in shown)
+            // Each entry is a row, or a gap of rows left out (Gap > 0).
+            var shown = new List<(List<TraceEvent>? Row, int Gap)>();
+            var failIndex = step == null || !failed ? -1 : rows.FindIndex(r => r.Contains(step));
+            if (failIndex >= 0 && rows.Count > 40)
+            {
+                // A failed test: the start, then the steps that led to the failure; the viewer and `wintrace summary`
+                // have the rest. Earlier steps rarely explain a failure and cost an agent thousands of tokens.
+                var from = Math.Max(5, failIndex - 24);
+                var to = Math.Min(rows.Count - 1, failIndex + 10);
+                foreach (var r in rows.Take(Math.Min(5, from))) shown.Add((r, 0));
+                if (from > 5) shown.Add((null, from - 5));
+                for (var i = from; i <= to; i++) shown.Add((rows[i], 0));
+                if (to < rows.Count - 1) shown.Add((null, rows.Count - 1 - to));
+            }
+            else if (rows.Count <= maxRows) foreach (var r in rows) shown.Add((r, 0));
+            else
+            {
+                foreach (var r in rows.Take(headRows)) shown.Add((r, 0));
+                shown.Add((null, rows.Count - maxRows));
+                foreach (var r in rows.Skip(rows.Count - (maxRows - headRows))) shown.Add((r, 0));
+            }
+            foreach (var (row, gap) in shown)
             {
                 if (row == null)
                 {
-                    sb.Append("| ... | | | | | | ").Append(rows.Count - maxRows).AppendLine(" more rows here; see the trace |");
+                    sb.Append("| ... | | | | | | ").Append(gap).AppendLine(gap == 1 ? " more row here; see the viewer or `wintrace summary` |" : " more rows here; see the viewer or `wintrace summary` |");
                     continue;
                 }
                 var e = row[0];
@@ -179,10 +226,39 @@ namespace WinTrace
 
             if (traceFile != null)
                 sb.AppendLine("## Dig further").AppendLine().AppendLine("```")
+                  .Append("wintrace diagnose \"").Append(traceFile).AppendLine("\"")
                   .Append("wintrace inspect \"").Append(traceFile).AppendLine("\" --tree")
                   .Append("wintrace inspect \"").Append(traceFile).AppendLine("\" --extract screenshots --all")
                   .AppendLine("```");
             return sb.ToString();
+        }
+
+        /// <summary>
+        /// The exception text with runtime, driver and WinTrace frames left out (they are the same in every failure), so
+        /// the frames of the test code stand out. The count of frames left out is kept.
+        /// </summary>
+        internal static string UserFrames(string detail)
+        {
+            var lines = detail.Replace("\r\n", "\n").Split('\n');
+            var sb = new StringBuilder();
+            var skipped = 0;
+            foreach (var line in lines)
+            {
+                var t = line.TrimStart();
+                if (t.StartsWith("at ", StringComparison.Ordinal) && FrameworkFrames.Any(p => t.StartsWith("at " + p, StringComparison.Ordinal))) { skipped++; continue; }
+                sb.AppendLine(line);
+            }
+            if (skipped > 0) sb.Append("   (").Append(skipped).Append(skipped == 1 ? " frame" : " frames").Append(" of System, Microsoft, Selenium/Appium and WinTrace left out)");
+            return sb.ToString().TrimEnd();
+        }
+
+        static readonly string[] FrameworkFrames = { "System.", "Microsoft.", "OpenQA.", "WinTrace.", "NUnit.", "Xunit.", "Castle." };
+
+        static string StripType(string error)
+        {
+            var i = error.IndexOf(": ", StringComparison.Ordinal);
+            var rest = i > 0 && error.Substring(0, i).IndexOf(' ') < 0 ? error.Substring(i + 2) : error;
+            return rest.Length > 80 ? rest.Substring(0, 80) : rest;
         }
 
         /// <summary>True when <paramref name="next"/> repeats the noise of <paramref name="prev"/>: both are probes that

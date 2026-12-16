@@ -29,6 +29,12 @@ const string Usage = @"wintrace - inspect WinTrace traces and live Windows UI
       Writes wintrace-run-report.md in the folder; --azdo also publishes it to the Azure DevOps run summary
       (automatic when TF_BUILD is set).
 
+  wintrace diagnose <trace.zip|folder> [--max-tokens <n>] [--json]
+      Start here when a test failed: the cause (locator typo, timing, disabled element, other window, app busy,
+      lost driver...), the fix (for a mistyped locator, the exact value to replace and where), the error, and only
+      the part of the UI tree that matters, with refs like e12. About 300 to 900 tokens; --max-tokens caps the UI
+      part (default 600). Exit code 1 if the test failed.
+
   wintrace summary <trace.zip|folder> [--json]
       Steps and the test outcome. Exit code 1 if the test failed.
 
@@ -62,6 +68,13 @@ Text output is meant for people, CI logs and AI agents; --json is stable for scr
 // Version of the --json output of report, summary, inspect and snapshot (docs/json-output.md). Raise it only when a
 // field is removed, renamed or changes meaning; new fields keep the version.
 const int JsonSchemaVersion = 1;
+// diagnose --json is read by agents: one line, no nulls, fewer tokens.
+var compactJson = new JsonSerializerOptions
+{
+    PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+    DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
+    Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+};
 
 // Dots as decimal separators whatever the OS language, so output is easy to parse.
 CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
@@ -91,7 +104,7 @@ if (args[0] == "merge") return Merge();
 if (args[0] == "report") return Report();
 if (args[0] == "recover") return Recover();
 if (args[0] == "tail") return Tail();
-if (args[0] is not ("show" or "summary" or "inspect")) { Console.Error.WriteLine(Usage); return 2; }
+if (args[0] is not ("show" or "summary" or "inspect" or "diagnose")) { Console.Error.WriteLine(Usage); return 2; }
 if (args.Length < 2 || args[1].StartsWith("--")) { Console.Error.WriteLine("Give a trace file or a folder.\n\n" + Usage); return 2; }
 var zip = TraceFiles.Resolve(args[1], out var picked) ?? "";
 if (zip.Length == 0) { Console.Error.WriteLine($"No trace found at '{args[1]}'."); return 2; }
@@ -107,6 +120,8 @@ try
             return Summary(TraceReader.ReadSummary(zip));
         case "inspect":
             return WithTrace(Inspect);
+        case "diagnose":
+            return WithTrace(Diagnose);
         default:
             Console.Error.WriteLine(Usage);
             return 2;
@@ -527,8 +542,51 @@ int Summary(LoadedTrace t)
         Console.WriteLine($"{status} #{e.Seq,-3} +{Offset(t, e),7:F2}s {e.DurationMs,7:F0}ms  {e.Group ?? "-"} | {(e.Origin == "web" ? "[web] " : "")}{e.Name} {e.Target}{capture}");
         if (e.Error != null) Console.WriteLine("       " + (e.CauseSeq is int cause ? $"(failed in #{cause}) " : "") + e.Error);
     }
-    if (failed) Console.WriteLine($"\nDetails of the failure: wintrace inspect \"{args[1]}\"");
+    if (failed) Console.WriteLine($"\nWhy it failed and what to change: wintrace diagnose \"{args[1]}\"");
     return failed ? 1 : 0;
+}
+
+object DiagnosisJson(Diagnosis d) => new { d.Cause, d.Confidence, d.Summary, d.Fix, d.LocatorFix };
+
+Func<string, byte[]?> ResourceOf(LoadedTrace t) => id => t.Resources.TryGetValue(id, out var b) ? b : null;
+
+int Diagnose(LoadedTrace t)
+{
+    var maxTokens = int.TryParse(Opt("--max-tokens"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var mt) && mt > 0 ? mt : 600;
+    var d = TraceAnalysis.Diagnose(t.Meta, t.Events, ResourceOf(t), maxTokens * 4);
+    var arg = args[1].Contains(' ') ? "\"" + args[1] + "\"" : args[1];
+    var next = new List<string>();
+    if (d.StepSeq is int s && d.Outcome != "passed")
+    {
+        if (d.LocatorFix is LocatorFix f)
+            next.Add($"wintrace snapshot --window <title> --verify \"{(f.Property == "Name" ? "name" : "accessibilityid")}={f.NewValue}\" (check the fix on the live app)");
+        var extra = new List<string>();
+        if (d.Screenshot != null) extra.Add(d.CapturedBySeq is int cs ? $"--step {cs} --extract <dir> for the screenshot" : "--extract <dir> for the screenshot");
+        if (d.UiElements > 0) extra.Add($"--tree for all {d.UiElements} UI elements");
+        next.Add($"wintrace inspect {arg} --step {s} (stack trace, timings{(extra.Count > 0 ? "; " + string.Join(", ", extra) : "")})");
+    }
+    if (json)
+    {
+        Console.WriteLine(JsonSerializer.Serialize(new
+        {
+            schemaVersion = JsonSchemaVersion,
+            d.Outcome, d.Cause, d.Confidence, d.Summary, d.Fix,
+            step = d.StepSeq, stepName = d.StepName, d.Target, d.Group, d.Location,
+            d.ErrorType, d.Error,
+            evidence = d.Evidence.Count > 0 ? d.Evidence : null,
+            d.LocatorFix,
+            ui = d.Ui.Length > 0 ? d.Ui : null,
+            uiElements = d.UiElements > 0 ? d.UiElements : (int?)null,
+            d.Screenshot, d.CapturedBySeq,
+            next = next.Count > 0 ? next : null
+        }, compactJson));
+    }
+    else
+    {
+        Console.Write(d.ToText());
+        foreach (var n in next) Console.WriteLine("More:     " + n);
+    }
+    return d.Outcome == "passed" ? 0 : 1;
 }
 
 int Inspect(LoadedTrace t)
@@ -614,6 +672,7 @@ int Inspect(LoadedTrace t)
             previousStep = previousStep == null ? null : new { previousStep.Seq, previousStep.Name, previousStep.Target, previousStep.Diagnostics },
             otherWindows = otherWindows.Select(w => new { title = w.Name, className = w.ClassName, x = w.X, y = w.Y, width = w.Width, height = w.Height }),
             uiTree = args.Contains("--tree") ? TraceAnalysis.CompactTree(snapshot) : null,
+            diagnosis = stepArg == null ? DiagnosisJson(TraceAnalysis.Diagnose(t.Meta, t.Events, ResourceOf(t))) : null,
             uiTreeElements = elements.Count
         }, jsonOptions));
         return 0;
@@ -624,6 +683,11 @@ int Inspect(LoadedTrace t)
             + "\nShowing the last recorded step.\n");
     if (t.Meta.Outcome == "aborted")
         Console.WriteLine("Aborted run (recovered from the live trace): web steps and video are added when a test finishes, so this trace has neither.\n");
+    if (stepArg == null && TestFailed(t))
+    {
+        var dg = TraceAnalysis.Diagnose(t.Meta, t.Events, ResourceOf(t));
+        Console.WriteLine($"Cause:    {dg.Cause} ({dg.Confidence}) - {dg.Summary}\nFix:      {dg.Fix}\n");
+    }
     foreach (var w in TraceAnalysis.EnvironmentWarnings(t.Meta)) Console.WriteLine("Environment warning: " + w);
     var verdictLabel = e.Kind != "error" ? "" : TestFailed(t) ? "  [FAILED]" : "  [RECOVERED]";
     Console.WriteLine($"Step #{e.Seq} {e.Name}{verdictLabel}");
@@ -666,7 +730,7 @@ int Inspect(LoadedTrace t)
     {
         Console.WriteLine($"\nUI elements similar to \"{TraceAnalysis.LocatorValue(locator)}\" (possible typo or renamed element):");
         foreach (var s in similar)
-            Console.WriteLine($"  {s.Score * 100:F0}%  {s.Element.Describe()}  ->  {s.Element.SuggestedLocator()}");
+            Console.WriteLine($"  {s.Score * 100:F0}%  {s.Element.Describe()}  ->  {LocatorText(s.Locator) ?? s.Element.SuggestedLocator()}");
     }
     else if (e.Kind == "error" && elements.Count > 0)
         Console.WriteLine(locator == null

@@ -90,6 +90,9 @@ WinTrace is built to be added and used by coding agents (Claude Code, Copilot, C
 What agents get:
 
 - **A Markdown report and the failure screenshot** next to every failed trace: read them, no tool needed.
+- **`wintrace diagnose TestResults`**: why the newest failure happened and what to change, in a few hundred tokens:
+  a cause code (locator typo, timing, disabled element, another window, app busy, lost driver...), the fix (for a
+  mistyped locator, the value to replace and the file and line) and only the part of the UI tree that matters.
 - **`wintrace list TestResults --failed`** and **`wintrace inspect TestResults`**: failed tests after a run and the
   newest failure in detail (similar elements with suggested locators, stack trace, `--tree`, `--extract`, `--json`).
 - **`wintrace snapshot --window "<title>" --find <text>`**: the live UI tree of the running app with a locator per
@@ -124,7 +127,7 @@ What agents get:
 |---|---|
 | [`WinTrace.Core`](https://www.nuget.org/packages/WinTrace.Core) | Recorder, `TraceSession`, trace format, HTML viewer, ffmpeg recorder. netstandard2.0, no UI-automation dependency. |
 | [`WinTrace.Appium`](https://www.nuget.org/packages/WinTrace.Appium) | `AppiumTraceSource` and traced `Find`, `FindAll`, `Click`, `SendKeys`, `Clear`. |
-| [`WinTrace.Cli`](https://www.nuget.org/packages/WinTrace.Cli) | `wintrace list`, `summary`, `inspect`, `show`, `report`, `merge`, `tail`, `recover` for traces, and `snapshot` for the live UI tree (console or `--json`, for CI and AI agents). |
+| [`WinTrace.Cli`](https://www.nuget.org/packages/WinTrace.Cli) | `wintrace diagnose`, `list`, `summary`, `inspect`, `show`, `report`, `merge`, `tail`, `recover` for traces, and `snapshot` for the live UI tree (console or `--json`, for CI and AI agents). |
 
 ## Contributing
 
