@@ -130,6 +130,7 @@ namespace WinTrace
         public static Diagnosis Diagnose(TraceMetadata meta, IReadOnlyList<TraceEvent> events, Func<string, byte[]?> resource,
             int uiChars = DefaultUiChars)
         {
+            resource = TraceResources.Resolver(resource);
             var failed = IsFailed(meta, events);
             var aborted = meta.Outcome == "aborted";
             var d = new Diagnosis { Outcome = aborted ? "aborted" : failed ? "failed" : "passed" };

@@ -127,6 +127,13 @@ namespace WinTrace
         public List<string> FailedWithoutTrace { get; } = new List<string>();
         /// <summary>Passed now, failed in the previous run.</summary>
         public List<string> Fixed { get; } = new List<string>();
+        /// <summary>Bytes of everything WinTrace wrote for the traces of this run (zip, html, md, images, copied files).</summary>
+        public long OutputBytes { get; set; }
+        /// <summary>The largest trace output of the run and its size (all its files).</summary>
+        public string? LargestOutput { get; set; }
+        public long LargestOutputBytes { get; set; }
+        /// <summary>Above this, the report warns about the size of the run's WinTrace output (default 250 MB).</summary>
+        public long SizeWarningBytes { get; set; } = 250_000_000;
 
         public static RunReport Build(string folder, IEnumerable<string> tracePaths, IEnumerable<HistoricRun>? history = null, TrxRun? trx = null)
         {
@@ -141,6 +148,13 @@ namespace WinTrace
                 try { t = TraceReader.ReadSummary(path); }
                 catch (Exception ex) when (ex is InvalidDataException || ex is IOException || ex is System.Text.Json.JsonException) { continue; }
                 latest[t.Meta.Title] = (t, path);
+            }
+
+            foreach (var path in tracePaths.Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                var bytes = OutputOf(path);
+                report.OutputBytes += bytes;
+                if (bytes > report.LargestOutputBytes) { report.LargestOutputBytes = bytes; report.LargestOutput = path; }
             }
 
             foreach (var (t, path) in latest.Values)
@@ -173,6 +187,23 @@ namespace WinTrace
                     report.Fixed.AddRange(trx.Tests.Where(kv => kv.Value == RunOutcome.Passed && previous.OutcomeOf(kv.Key) == RunOutcome.Failed).Select(kv => kv.Key).OrderBy(n => n));
             }
             return report;
+        }
+
+        // A trace's zip and what was written beside it with the same name: .html, .md, the failure image, <name>_files/.
+        static long OutputOf(string tracePath)
+        {
+            try
+            {
+                var dir = Path.GetDirectoryName(Path.GetFullPath(tracePath)) ?? ".";
+                var stem = Path.GetFileNameWithoutExtension(tracePath);
+                long total = 0;
+                foreach (var f in Directory.GetFiles(dir, stem + ".*"))
+                    if (string.Equals(Path.GetFileNameWithoutExtension(f), stem, StringComparison.OrdinalIgnoreCase)) total += new FileInfo(f).Length;
+                var files = Path.Combine(dir, stem + "_files");
+                if (Directory.Exists(files)) total += Directory.GetFiles(files, "*", SearchOption.AllDirectories).Sum(f => new FileInfo(f).Length);
+                return total;
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { return 0; }
         }
 
         /// <summary>Reads the failed traces of an earlier run folder (and its TRX files when present).</summary>
@@ -353,11 +384,18 @@ namespace WinTrace
             if (Trx != null)
                 sb.Append("- TRX: ").Append(Trx.Total).Append(" tests, ").Append(Trx.Passed).Append(" passed, **").Append(Trx.Failed).Append(" failed**, ")
                   .Append(Trx.NotRun).AppendLine(" not run");
+            if (OutputBytes > 0)
+                sb.Append("- WinTrace output: ").Append(TraceSizes.Mb(OutputBytes))
+                  .Append(LargestOutput != null && Entries.Count > 1 ? $" (largest: {Path.GetFileNameWithoutExtension(LargestOutput)}, {TraceSizes.Mb(LargestOutputBytes)})" : "").AppendLine();
             sb.Append("- History: ").AppendLine(History.Count == 0 ? "no earlier runs given or found (use --history)" : $"compared with {History.Count} earlier run(s)");
             if (failed.Count > 0 && History.Count > 0)
                 sb.Append("- New: **").Append(failed.Count(e => e.History == "new")).Append("**, recurring: ").Append(failed.Count(e => e.History == "recurring"))
                   .Append(", intermittent (possibly flaky): ").Append(failed.Count(e => e.History == "intermittent")).AppendLine();
             sb.AppendLine();
+
+            if (OutputBytes > SizeWarningBytes)
+                sb.Append("> **Size:** this run wrote ").Append(TraceSizes.Mb(OutputBytes)).Append(" of traces. `wintrace inspect <trace> --sizes` shows ")
+                  .AppendLine("where a trace's bytes go; see docs/configuration.md, \"Trace size\", for the settings that make traces smaller.").AppendLine();
 
             var warnings = Entries.SelectMany(e => e.EnvironmentWarnings).Distinct().ToList();
             foreach (var w in warnings) sb.Append("> **Environment:** ").AppendLine(w).AppendLine();

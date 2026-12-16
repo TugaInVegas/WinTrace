@@ -111,7 +111,7 @@ namespace WinTrace
             {
                 try
                 {
-                    PlaywrightTrace.Merge(_meta, _events, _resources, path, _options.RedactParams);
+                    PlaywrightTrace.Merge(_meta, _events, _resources, path, _options.RedactParams, _options.PlaywrightScreencast);
                     if (_events.Count > 0) _seq = Math.Max(_seq, _events.Max(e => e.Seq));
                     if (_live != null)
                     {
@@ -442,7 +442,9 @@ namespace WinTrace
             return path;
         }
 
-        internal byte[]? GetResource(string id) { lock (_gate) return _resources.TryGetValue(id, out var b) ? b : null; }
+        internal byte[]? GetResource(string id) => TraceResources.Get(RawResource, id);
+
+        byte[]? RawResource(string id) { lock (_gate) return _resources.TryGetValue(id, out var b) ? b : null; }
 
         /// <summary>A copy of the trace metadata (title, start, outcome, videos...).</summary>
         public TraceMetadata GetMetadata()
@@ -492,7 +494,15 @@ namespace WinTrace
         /// Like <see cref="SaveHtml"/>, choosing separately whether videos and Playwright traces are embedded; returns every
         /// file written (the HTML first, then anything copied next to it).
         /// </summary>
-        public IReadOnlyList<string> ExportHtml(string path, bool embedVideo, bool embedPlaywrightTraces)
+        public IReadOnlyList<string> ExportHtml(string path, bool embedVideo, bool embedPlaywrightTraces) =>
+            ExportHtml(path, embedVideo, embedPlaywrightTraces ? HtmlPlaywrightTrace.Embed : HtmlPlaywrightTrace.Files, null);
+
+        /// <summary>
+        /// Like <see cref="SaveHtml"/>, choosing whether videos are embedded and how Playwright traces are carried. With
+        /// <see cref="HtmlPlaywrightTrace.FromTraceZip"/>, <paramref name="traceZipName"/> is the file name of the trace
+        /// zip saved next to the HTML. Returns every file written (the HTML first, then anything copied next to it).
+        /// </summary>
+        public IReadOnlyList<string> ExportHtml(string path, bool embedVideo, HtmlPlaywrightTrace playwright, string? traceZipName)
         {
             TraceMetadata meta;
             Dictionary<string, string> videos;
@@ -502,8 +512,7 @@ namespace WinTrace
                 meta = JsonSerializer.Deserialize<TraceMetadata>(JsonSerializer.Serialize(_meta, Json), Json)!;
                 videos = new Dictionary<string, string>(_videoFiles);
             }
-            return TraceHtmlExporter.Export(path, meta, Events, id => { lock (_gate) return _resources.TryGetValue(id, out var b) ? b : null; },
-                videos, embedVideo, embedPlaywrightTraces);
+            return TraceHtmlExporter.Export(path, meta, Events, GetResource, videos, embedVideo, playwright, traceZipName);
         }
 
         /// <summary>Like <see cref="SaveHtml"/>, returning every file written (the HTML first, then any video copied next to it).</summary>

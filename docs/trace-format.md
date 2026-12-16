@@ -10,8 +10,15 @@ trace.zip
 ├── resources/<sha1>.png   screenshots (.png, or .jpg when compressed), named by content hash (stored once)
 ├── snapshots/<sha1>.xml   UI trees (.json or .txt when not XML)
 ├── video/<name>.mp4       optional screen recording, one file per segment
-└── playwright/<name>.zip  optional original Playwright traces merged into this one
+└── playwright/<name>.zip  optional Playwright traces merged into this one
 ```
+
+A resource id of the form `playwright/<name>.zip!<entry>` (for example
+`playwright/web.zip!screencast/page@1-12.jpeg`) points at an entry inside a merged Playwright trace instead of a
+copy: the step pictures of web steps are read from the Playwright screencast. `TraceReader` and
+`TraceResources.Get` resolve these ids; `LoadedTrace.Resource(id)` does both.
+
+The HTML report holds the same trace (`const D=` in its script), and `TraceReader.Read` reads an `.html` too.
 
 ## trace.json
 
@@ -25,7 +32,7 @@ trace.zip
 | `context` | object | Test context set with `SetContext` (environment, record ids...), string values. |
 | `failureMessage` | string? | Failure message reported with the outcome. |
 | `environment` | object | Desktop environment: `screen`, `monitors`, `scaling`, `session`, `interactive`, `desktop` (input desktop at the start; `Winlogon` = lock screen) and `desktopAtEnd`, when known. |
-| `playwrightTraces` | array | Merged Playwright traces: `{ file, playwrightVersion?, actions }`. |
+| `playwrightTraces` | array | Merged Playwright traces: `{ file, playwrightVersion?, actions, frames, originalBytes? }`. `frames` = screencast frames kept; `originalBytes` = size before unused frames were left out (absent when kept whole). |
 | `videos` | array | Segments: `{ file, started, durationSeconds? }`, the path in the zip, the instant the recording started and its length when known. |
 | `machine`, `os` | string | Where the trace was recorded. |
 

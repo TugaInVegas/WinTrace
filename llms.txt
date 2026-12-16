@@ -5,53 +5,78 @@
 > recording, into trace.zip + a self-contained HTML viewer. Works with WinAppDriver and NovaWindowsDriver
 > (Appium.WebDriver 4.x) and any test framework (MSTest, NUnit, xUnit). License Apache-2.0.
 
-Facts an agent needs:
+Install the CLI once: `dotnet tool install -g WinTrace.Cli`. Every command takes a trace (`.zip` or `.html`) or a
+folder (then the newest failed trace under it). Add `--json` for structured output (check `schemaVersion`).
 
-- Packages: `WinTrace.Appium` (adapter, brings `WinTrace.Core`), `WinTrace.Cli` (dotnet tool `wintrace`).
-- Core API: `new TraceSession(testName, new AppiumTraceSource(() => driver))` in test setup;
-  `session.Finish(testFailed, attachCallback)` in teardown; steps via `session.Recorder`
-  (`Find`, `FindAll`, `Click`, `SendKeys`, `Clear`, `Step(name, target, () => ...)`, `Log`, `Group`).
-- Only explicit steps are recorded. Wrap the project's central interaction helpers or page-object methods, or use the
-  drop-in Appium extensions `ClickTraced`, `SendKeysTraced`, `FindElementTraced` (record on `TraceRecorder.Current`).
-- Use `Step(name, target, Capture.None, ...)` for frequent probes/polls; pass the real test outcome to `Finish`.
-- Use `await StepAsync(name, target, async () => ...)` for async bodies: `Step` does not wait for a `Task`.
-- `--json` output has `schemaVersion` (docs/json-output.md); suggested locators carry `locatorUnique` / `locatorMatches`.
-- Traces are saved only for failed tests, to `TestResults/WinTrace/<test>_<time>_failed.zip` (+ `.html`).
-- Keep `TraceOptions.Snapshots = SnapshotMode.OnError` (default): UI tree capture can take tens of seconds.
-- A test failed: run `wintrace diagnose <zip|folder> [--json]` first: cause code (locator-typo, timing, element-disabled,
-  other-window, no-effect, app-busy, driver-lost, environment, assertion...), the fix (for a typo: `locatorFix` with
-  the value to replace and file:line), and only the UI that matters, in a few hundred tokens.
-- Each failed trace also has a `.md` report (same diagnosis on top) and the failure screenshot next to it.
-- Steps marked *missed (recovered)* are `Capture.None` probes that threw and were handled: not the failure.
-- CLI (each command takes a trace or a folder = newest failed trace): `wintrace list <folder> [--failed] [--json]`,
-  `wintrace diagnose <zip|folder> [--max-tokens N] [--json]`, `wintrace summary <zip|folder> [--json]`, `wintrace inspect <zip|folder> [--step N] [--tree] [--extract <dir> [--all]] [--markdown] [--json]`.
-- After a run: `wintrace report <folder> [--history <dir with one subfolder per earlier run>] [--trx <file|dir>] [--json]`
-  groups failures by cause and marks them new / recurring / intermittent (Azure DevOps Summary tab with --azdo).
-- Steps record their call site (`UiHelpers.cs:120 ← Tests.cs:42`) and the trace records environment warnings
-  (lock screen, non-interactive session, Remote Desktop, scaling).
-- Locators for new tests come from the running app: `wintrace snapshot --window "<title>" [--find <text>] [--json]`
-  (WinAppDriver; Appium 2 / NovaWindows: `--url ... --automation-name NovaWindows`). Never guess locators.
-  `--verify accessibilityid=<id>` (or `name=`, `classname=`, `xpath=`, `"By.Name: X"`) prints the match count and
-  native vs XPath lookup time: use a locator only when it is unique.
-- Traces survive crashes: a live copy is written under `<output>/.live/` while the test runs. `wintrace recover <folder>`
-  (or `TraceSession.RecoverAbandoned(folder)` in assembly setup) turns it into `*_aborted.zip`; `wintrace tail <folder> --follow`
-  shows the running test's current step.
-- `session.Recorder.SetContext(key, value)` records test data (environment, record ids) in the trace, `.md` and run report.
-- Steps carry `diagnostics`: `appResponding: no` / high `appCpu` (per core, ~100% = one core busy) = app busy (wait for it), `screen: unchanged` on the
-  action before a failure = the action did not take effect. UI trees include `ProcessWindow` elements: the app's other
-  open windows (popups, dropdowns).
-- `SavePassedSummary = true` writes a light `*_passed.zip` for passed tests; `wintrace report --history` then shows the
-  first step where a failed run differs from the last passing one and steps that got much slower.
-- Playwright: `session.Recorder.ImportPlaywrightTrace(path)` after `Tracing.StopAsync(new() { Path = path })` merges web
-  steps (`[web]`, with call log and test line) into the same timeline and keeps the original for Playwright's viewer;
-  `wintrace merge <wintrace.zip> <playwright.zip>` or `wintrace merge <playwright.zip>` afterwards.
+## A test failed
+
+1. `wintrace diagnose <trace|folder>`: cause code, confidence, the fix and only the UI that matters, in a few hundred
+   tokens. With `high` confidence, act on it. For a typo, `locatorFix` gives the value to replace and the file:line.
+2. Not enough? Read the `*_failed.md` next to the trace (same diagnosis on top, then the steps that led there) and the
+   failure screenshot (`*_failed.png`/`.jpg`).
+3. Still not enough? `wintrace inspect <trace|folder>` (`--step N`, `--tree` for the whole UI tree,
+   `--extract <dir> [--all]` for screenshots).
+4. Check a fix on the live app: `wintrace snapshot --window "<title>" --verify accessibilityid=<id>` (must match 1).
+
+Cause codes: `locator-typo`, `element-ambiguous`, `timing`, `element-disabled`, `element-offscreen`,
+`element-not-interactable`, `other-window`, `no-effect`, `element-missing`, `app-busy`, `app-crashed`, `driver-lost`,
+`environment` (fix the machine, not the test), `assertion`, `stale-element`, `web-step`, `no-locator`, `step-error`,
+`aborted`. Table with fixes: docs/ai-agents.md.
+
+Good to know: steps marked *missed (recovered)* are probes that were handled, not the failure. `app-busy`,
+`driver-lost` and `environment` are not locator problems. A crashed or stopped run has no trace yet:
+`wintrace recover <folder>` writes `*_aborted.zip`.
+
+## Many tests failed
+
+`wintrace report <folder> [--history <dir with one subfolder per earlier run>] [--trx <file|dir>] [--json]` groups
+failures by cause and marks each new / recurring / intermittent (Azure DevOps Summary tab with `--azdo`). Fix one cause,
+not ten symptoms. `wintrace list <folder> --failed` lists failed traces, newest first.
+
+## Write a new test
+
+Never guess locators. With the app running: `wintrace snapshot --window "<title>" [--find <text>]` gives the UI tree
+with a checked locator per element (Appium 2 / NovaWindows: `--url ... --automation-name NovaWindows`). Measure each
+with `--verify accessibilityid=<id>` (also `name=`, `classname=`, `xpath=`). Prefer AccessibilityId; XPath is slow on
+WinAppDriver. Record each user action as a step (below).
+
+## Add WinTrace to a test project
+
+- Package: `dotnet add <Tests.csproj> package WinTrace.Appium` (brings `WinTrace.Core`).
+- Setup: `new TraceSession(testName, new AppiumTraceSource(() => driver))`. Teardown, last: `session.Finish(testFailed, attachCallback)` with the real outcome.
+- Only explicit steps are recorded. Wrap the project's central helpers or page-object methods with
+  `session.Recorder.Step(name, target, () => ...)`, or use `Find`, `Click`, `SendKeys`, `Clear`, `Group`, `Log`, or
+  the drop-in `ClickTraced`, `SendKeysTraced`, `FindElementTraced` (record on `TraceRecorder.Current`).
+- Async bodies: `await StepAsync(...)` (`Step` does not wait for a `Task`). Frequent probes and polls:
+  `Step(name, target, Capture.None, ...)`.
+- Keep `TraceOptions.Snapshots = SnapshotMode.OnError` (default): a UI tree can take tens of seconds.
+- Optional: `TraceSession.RecoverAbandoned(folder)` in assembly setup; `Recorder.SetContext(key, value)` for test data;
+  `SavePassedSummary = true` for `report --history` comparisons with the last passing run.
+- Output: traces of failed tests only, in `TestResults/WinTrace/<test>_<time>_failed.zip` + `.html` + `.md` + screenshot.
+- Full recipe and verification: docs/ai-agents.md.
+
+## Web + desktop (Playwright)
+
+`session.Recorder.ImportPlaywrightTrace(path)` after `Tracing.StopAsync(new() { Path = path })` puts web steps
+(`[web]`, with call log and test line), console errors and failed requests on the same timeline, and keeps the
+Playwright trace for Playwright's viewer. Afterwards: `wintrace merge <wintrace.zip> <playwright.zip>`, or
+`wintrace merge <playwright.zip>` for a web-only test. Only the screencast frames steps use are kept
+(`TraceOptions.PlaywrightScreencast = All` or `merge --screencast all` keeps all).
+
+## Other commands
+
+- `wintrace summary <trace|folder>`: every step, exit code 1 if the test failed.
+- `wintrace tail <folder> --follow`: the running test's current step.
+- `wintrace show <trace>`: open the HTML viewer.
+- `wintrace inspect <trace> --sizes`: where a trace's bytes go (each `.md` ends with `Trace size: ...`).
 - Claude Code skills: integrations/claude-code/skills (debug-ui-test, write-ui-test).
 
 ## Docs
 
-- [Integration guide for AI agents](https://raw.githubusercontent.com/TugaInVegas/WinTrace/main/docs/ai-agents.md): step-by-step recipe to add WinTrace to a test project, and how to debug failures from traces.
+- [Integration guide for AI agents](https://raw.githubusercontent.com/TugaInVegas/WinTrace/main/docs/ai-agents.md): add WinTrace to a project, debug failures from traces, write tests with real locators.
 - [Getting started](https://raw.githubusercontent.com/TugaInVegas/WinTrace/main/docs/getting-started.md): MSTest, NUnit, xUnit setup and CI publishing.
-- [Configuration](https://raw.githubusercontent.com/TugaInVegas/WinTrace/main/docs/configuration.md): TraceOptions, TraceSession, video, performance, privacy.
+- [Configuration](https://raw.githubusercontent.com/TugaInVegas/WinTrace/main/docs/configuration.md): TraceOptions, TraceSession, trace size, video, performance, privacy.
+- [--json output](https://raw.githubusercontent.com/TugaInVegas/WinTrace/main/docs/json-output.md): fields of each command.
 - [Combining with Playwright](https://raw.githubusercontent.com/TugaInVegas/WinTrace/main/docs/playwright.md): one timeline for web + desktop tests.
 - [API stability](https://raw.githubusercontent.com/TugaInVegas/WinTrace/main/docs/stability.md): what will not change before 1.0.
 - [Trace format](https://raw.githubusercontent.com/TugaInVegas/WinTrace/main/docs/trace-format.md): contents of trace.zip.

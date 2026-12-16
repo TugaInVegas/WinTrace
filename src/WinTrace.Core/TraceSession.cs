@@ -92,9 +92,20 @@ namespace WinTrace
         public bool EmbedVideoInHtml { get; set; } = true;
         /// <summary>
         /// Put Playwright traces merged with <see cref="TraceRecorder.ImportPlaywrightTrace"/> inside the HTML report
-        /// (default true), so its "Open in Playwright Trace Viewer" button works from the single file.
+        /// (default true), so its "Open in Playwright Trace Viewer" button works from the single file. Same as
+        /// <see cref="HtmlPlaywrightTrace"/> <c>Embed</c> (true) or <c>Files</c> (false).
         /// </summary>
-        public bool EmbedPlaywrightTracesInHtml { get; set; } = true;
+        public bool EmbedPlaywrightTracesInHtml
+        {
+            get => HtmlPlaywrightTrace == HtmlPlaywrightTrace.Embed;
+            set => HtmlPlaywrightTrace = value ? HtmlPlaywrightTrace.Embed : HtmlPlaywrightTrace.Files;
+        }
+        /// <summary>
+        /// How the HTML report carries Playwright traces: inside it (default), copied next to it, or read from the trace
+        /// zip next to it (<see cref="WinTrace.HtmlPlaywrightTrace.FromTraceZip"/>: the smallest HTML, when the zip is kept
+        /// or published with it).
+        /// </summary>
+        public HtmlPlaywrightTrace HtmlPlaywrightTrace { get; set; } = HtmlPlaywrightTrace.Embed;
         /// <summary>
         /// Also write a Markdown summary (<c>.md</c>) and the screenshot taken at the failure next to the zip (default
         /// true). Text and images are what people skimming CI output and AI agents read most easily.
@@ -148,7 +159,7 @@ namespace WinTrace
                 var stem = Path.Combine(OutputDir, $"{_name}_{_stamp}{(failed ? "_failed" : "")}");
                 var zip = Recorder.Save(stem + ".zip");
                 written.Add(zip);
-                if (WriteHtml) written.AddRange(Recorder.ExportHtml(stem + ".html", EmbedVideoInHtml, EmbedPlaywrightTracesInHtml));
+                if (WriteHtml) written.AddRange(Recorder.ExportHtml(stem + ".html", EmbedVideoInHtml, HtmlPlaywrightTrace, Path.GetFileName(zip)));
                 if (WriteMarkdown) written.AddRange(WriteReport(stem, zip, WriteHtml ? stem + ".html" : null));
                 foreach (var f in written) attach?.Invoke(f);
             }
@@ -181,9 +192,17 @@ namespace WinTrace
                 File.WriteAllBytes(imageFile, image);
             }
 
+            string? sizes = null;
+            try
+            {
+                sizes = TraceSizes.Line(TraceSizes.OfZip(zip), new FileInfo(zip).Length,
+                    html != null && File.Exists(html) ? new FileInfo(html).Length : (long?)null);
+            }
+            catch (Exception ex) when (ex is IOException || ex is InvalidDataException || ex is UnauthorizedAccessException) { }
+
             var md = stem + ".md";
             File.WriteAllText(md, TraceReport.Markdown(meta, events, Recorder.GetResource,
-                Path.GetFileName(zip), html == null ? null : Path.GetFileName(html), imageFile == null ? null : Path.GetFileName(imageFile)),
+                Path.GetFileName(zip), html == null ? null : Path.GetFileName(html), imageFile == null ? null : Path.GetFileName(imageFile), sizes),
                 new System.Text.UTF8Encoding(false));
             yield return md;
             if (imageFile != null) yield return imageFile;

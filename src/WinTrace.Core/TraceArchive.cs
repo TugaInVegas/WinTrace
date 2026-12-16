@@ -26,10 +26,14 @@ namespace WinTrace
                 var sb = new StringBuilder();
                 foreach (var e in events.OrderBy(e => e.Seq)) sb.Append(JsonSerializer.Serialize(e, Json)).Append('\n');
                 WriteText(zip, "events.ndjson", sb.ToString());
-                foreach (var kv in resources)
+                var all = resources.ToList();
+                var keys = new HashSet<string>(all.Select(kv => kv.Key), StringComparer.Ordinal);
+                foreach (var kv in all)
                 {
+                    // A copy of a frame that is already inside a Playwright trace stored here (see TraceResources).
+                    if (TraceResources.Container(kv.Key) is string container && keys.Contains(container)) continue;
                     // Images and zips are already compressed; deflating them again only costs time.
-                    var stored = kv.Key.EndsWith(".png") || kv.Key.EndsWith(".jpg") || kv.Key.EndsWith(".zip");
+                    var stored = kv.Key.EndsWith(".png") || kv.Key.EndsWith(".jpg") || kv.Key.EndsWith(".jpeg") || kv.Key.EndsWith(".zip");
                     var entry = zip.CreateEntry(kv.Key, stored ? CompressionLevel.NoCompression : CompressionLevel.Optimal);
                     using (var s = entry.Open()) s.Write(kv.Value, 0, kv.Value.Length);
                 }
