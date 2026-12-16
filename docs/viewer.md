@@ -19,6 +19,9 @@ wintrace show trace.zip --out report.html --no-open
   (orange).
 - **Failure banner:** the step where the test failed and its error, or "Test failed outside the recorded steps"
   with the failure message. Click it to jump there.
+- **Why it failed:** under the banner, the cause and the fix worked out from the trace (the same answer as
+  `wintrace diagnose`), such as *locator-typo (high) … Fix: Replace "btnSav" with "btnSave" in OrderPage.cs:45*. Click it to go to
+  the step.
 - **Timeline:** every step drawn to scale; failures in red, logs as thin marks. Hover a step to see its
   screenshot; click to select it.
 - **Step list (left):** grouped as in your test. Click a group header to collapse it. The thin bar under each
@@ -67,7 +70,7 @@ desktop for a Root session). If boxes look shifted, see [Troubleshooting](troubl
 
 When a Playwright trace was merged ([how](playwright.md)), the timeline has two lanes (desktop, web), steps carry a
 **WEB** or **DESK** badge, the filters add **Desktop** and **Web**, and web steps show the test line that issued them.
-The **Playwright trace** button opens the original in Playwright's trace viewer for DOM snapshots, network and console.
+The **Playwright trace** button opens it in Playwright's trace viewer for DOM snapshots, network and console.
 
 ## Video
 

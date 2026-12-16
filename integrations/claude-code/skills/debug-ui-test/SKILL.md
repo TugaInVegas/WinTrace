@@ -9,8 +9,9 @@ Work from the evidence in the trace before changing code. Do not re-run long UI 
 
 ## 1. Find the trace
 
-- Traces of failed tests are `<test>_<yyyyMMdd_HHmmss>_failed.zip`, with a `.md` report and the screenshot at the
-  failure (`.png` or `.jpg`) next to them. Default folder: `TestResults/WinTrace` under the test output
+- Traces of failed tests are `<test>_<yyyyMMdd_HHmmss>_failed.zip`, with a `.html` viewer, a `.md` report and the
+  screenshot at the failure (`.png` or `.jpg`) next to them. Every command also reads the `.html` when the zip was
+  not kept (for example a CI artifact). Default folder: `TestResults/WinTrace` under the test output
   (`bin/<Configuration>/<TargetFramework>/`); the project may configure another folder (look for `TraceSession`).
 - List them, newest first: `wintrace list <folder> --failed` (add `--json` for structured output).
 - If `wintrace` is missing: `dotnet tool install -g WinTrace.Cli`.

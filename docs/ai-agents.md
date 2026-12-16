@@ -1,6 +1,23 @@
 # Integration guide for AI agents
 
-This page is written for AI coding agents (and for people who like checklists). It covers:
+This page is written for AI coding agents (and for people who like checklists).
+
+## Quick start
+
+Install the CLI once: `dotnet tool install -g WinTrace.Cli`. Every command takes a trace (`.zip` or `.html`) or a
+folder, and then uses the newest failed trace under it.
+
+| You want to | Run | Then |
+|---|---|---|
+| Know why a test failed | `wintrace diagnose TestResults` | With `high` confidence, apply the fix. Otherwise read the `.md` and screenshot next to the trace. |
+| See more of the failing step | `wintrace inspect TestResults` | `--tree` for the whole UI tree, `--extract <dir>` for screenshots, `--step N` for another step. |
+| Triage a whole run | `wintrace report TestResults --history <archive>` | Fix the biggest cause first. |
+| Find locators for a new test | `wintrace snapshot --window "<title>" --find <text>` | Check each with `--verify accessibilityid=<id>`: use it only if it matches 1 element. |
+| Add WinTrace to a project | [the recipe below](#adding-wintrace-to-a-test-project) | Verify with one failing test. |
+
+Add `--json` to any command for structured output ([fields](json-output.md)).
+
+The rest of this page covers:
 
 1. [Adding WinTrace to a test project](#adding-wintrace-to-a-test-project) when a user asks for it.
 2. [Debugging a failed test from its trace](#debugging-a-failed-test-from-its-trace) without a browser.
@@ -160,6 +177,7 @@ More:     wintrace inspect <file> --step 65 (stack trace, timings; --extract <di
 screenshot or the full tree only when the diagnosis is not enough.
 
 | Cause | What it means | Usual fix |
+|---|---|---|
 | `locator-typo` | No element matches; one is a close match (typo or renamed AutomationId/Name). | Apply `locatorFix`: replace `oldValue` with `newValue` at `callSite`; check with `snapshot --verify`. |
 | `element-ambiguous` | The locator matches several elements; the lookup may have taken another. | Use the unique locator given, or scope to the container. |
 | `timing` | The element was there when the failure was captured: it appeared after the lookup gave up. | An explicit wait for it, not a longer sleep. |
@@ -193,8 +211,8 @@ A test that crashed, timed out or was stopped has no trace yet: `wintrace recove
 trace from its live copy, with the step that was running marked *Unfinished*. During a long run,
 `wintrace tail <folder> --follow` shows the current step and how long it has been running.
 
-For more, install the CLI once: `dotnet tool install -g WinTrace.Cli`. Every command takes a trace file **or a
-folder** (it then uses the newest failed trace under it).
+For more, install the CLI once: `dotnet tool install -g WinTrace.Cli`. Every command takes a trace file (`.zip`, or
+the `.html` when the zip was not kept) **or a folder** (it then uses the newest failed trace under it).
 
 ```
 wintrace diagnose <trace.zip|folder>       # why it failed and what to change: read this first
@@ -206,12 +224,12 @@ wintrace inspect <trace.zip> --extract out # ... and save its screenshots (add -
 wintrace inspect <trace.zip> --step 4      # any other step
 ```
 
-Add `--json` to `summary` or `inspect` for structured output (fields: `seq`, `kind`, `name`, `target`,
+Add `--json` to `diagnose`, `summary` or `inspect` for structured output (fields: `seq`, `kind`, `name`, `target`,
 `group`, `durationMs`, `error`, `errorDetail`, `params`, `similarElements[]` with `score`, `element`,
 `locator`, `locatorUnique`, `locatorMatches`, and `uiTree` with `--tree`). Check `schemaVersion` first; see
 [json-output.md](json-output.md).
 
-How to read the result:
+When `diagnose` is not enough, read the `inspect` output like this:
 
 | What `inspect` shows | Likely cause | Typical fix |
 |---|---|---|
@@ -271,10 +289,11 @@ To make future agents use WinTrace in a project that already has it, add this to
 
 ```markdown
 ## Desktop UI tests (WinTrace)
-- Failed UI tests write `TestResults/WinTrace/*_failed.zip` plus a `.md` report and the failure screenshot.
-  Read the `.md` and the screenshot before changing code; `wintrace list TestResults --failed` lists them and
-  `wintrace inspect TestResults` (`--tree`, `--extract <dir> --all`, `--json`) shows the newest failure.
-- Use the suggested locators for "element not found" errors.
+- A UI test failed: run `wintrace diagnose TestResults` first (needs `dotnet tool install -g WinTrace.Cli`).
+  It gives the cause, the fix and the UI that matters. With `high` confidence, apply the fix.
+- Otherwise read the `*_failed.md` and the failure screenshot next to the trace in `TestResults/WinTrace/`, then
+  `wintrace inspect TestResults` (`--tree`, `--extract <dir> --all`) if needed. Do not re-run the test just to look.
+- Many failures: `wintrace report TestResults` groups them by cause; fix one cause at a time.
 - New locators come from the running app: `wintrace snapshot --window "<title>" [--find <text>]`. Never guess;
   check each with `--verify accessibilityid=<id>` (must match exactly one element).
 - A run that crashed or was stopped: `wintrace recover TestResults/WinTrace`. A running test: `wintrace tail TestResults/WinTrace --follow`.

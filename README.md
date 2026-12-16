@@ -25,7 +25,7 @@ looked like and what the UI tree actually contained. A typo in a locator stands 
 
 ```
 dotnet add package WinTrace.Appium        # adapter for WinAppDriver / NovaWindowsDriver (brings WinTrace.Core)
-dotnet tool install -g WinTrace.Cli       # optional: wintrace show / summary
+dotnet tool install -g WinTrace.Cli       # optional: the wintrace command (diagnose, inspect, report, snapshot...)
 ```
 
 ## Five-minute setup (MSTest)
@@ -63,8 +63,12 @@ public class CustomerFormTests
 }
 ```
 
-A failing run writes `TestResults/WinTrace/<test>_<time>_failed.zip` and a `.html` next to it. Open the
-HTML in any browser.
+A failing run writes `TestResults/WinTrace/<test>_<time>_failed.zip` and, next to it, a `.html`, a `.md` report and
+the screenshot at the failure.
+
+**Reading a failure.** Open the `.html` in any browser. A bar at the top says why the test failed and what to change
+(for example *locator-typo (high) … Fix: Replace "btnSav" with "btnSave" in OrderPage.cs:45*); click it to go to the step, with its
+screenshots, error and UI tree. From a terminal, `wintrace diagnose TestResults` prints the same.
 
 ## After the run
 
@@ -86,6 +90,14 @@ See [Combining with Playwright](https://github.com/TugaInVegas/WinTrace/blob/mai
 WinTrace is built to be added and used by coding agents (Claude Code, Copilot, Cursor, Codex...). Ask yours:
 
 > Add WinTrace to this test project. Follow https://raw.githubusercontent.com/TugaInVegas/WinTrace/main/docs/ai-agents.md
+
+Then the commands an agent needs most:
+
+```
+wintrace diagnose TestResults                          # why the newest failure happened and what to change
+wintrace report TestResults                            # a whole run, failures grouped by cause
+wintrace snapshot --window "<title>" --find <text>     # real locators from the running app, for new tests
+```
 
 What agents get:
 
@@ -114,7 +126,7 @@ What agents get:
 | [AI agents](https://github.com/TugaInVegas/WinTrace/blob/main/docs/ai-agents.md) | Recipe for coding agents to integrate WinTrace, and to debug failures from traces |
 | [Getting started](https://github.com/TugaInVegas/WinTrace/blob/main/docs/getting-started.md) | MSTest, NUnit and xUnit setup; page objects; publishing traces from Azure DevOps and GitHub Actions |
 | [Using the viewer](https://github.com/TugaInVegas/WinTrace/blob/main/docs/viewer.md) | Timeline, tabs, UI tree picker, keyboard shortcuts, sharing links |
-| [Configuration](https://github.com/TugaInVegas/WinTrace/blob/main/docs/configuration.md) | `TraceOptions`, `TraceSession`, video, privacy and performance tuning |
+| [Configuration](https://github.com/TugaInVegas/WinTrace/blob/main/docs/configuration.md) | `TraceOptions`, `TraceSession`, trace size, video, privacy and performance tuning |
 | [Run report](https://github.com/TugaInVegas/WinTrace/blob/main/docs/run-report.md) | Summarize a run: failures by cause, new / recurring / intermittent, comparison with the last passing run, Azure DevOps summary |
 | [Combining with Playwright](https://github.com/TugaInVegas/WinTrace/blob/main/docs/playwright.md) | Merge Playwright traces into WinTrace traces, keep the originals for Playwright's viewer |
 | [Writing an adapter](https://github.com/TugaInVegas/WinTrace/blob/main/docs/adapters.md) | Support another tool (e.g. FlaUI) in two methods |

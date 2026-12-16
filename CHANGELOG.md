@@ -29,6 +29,10 @@
   the failure.
 - `inspect` text lists similar elements with the locator checked against the UI tree, like the `.md`.
 - `summary` points to `wintrace diagnose` for a failed test.
+- Docs for agents and people start from the task: `llms.txt` is grouped by what you want to do (a test failed, many
+  failed, write a test, add WinTrace), `docs/ai-agents.md` opens with a quick-start table, the snippet for a
+  project's agent instructions starts with `wintrace diagnose`, and the README and viewer guide explain the "why it
+  failed" bar. `wintrace --help` lists `diagnose` first.
 - Failed traces with a merged Playwright trace are about a third of the size: screencast frames no step shows are
   left out of the Playwright trace (one every 2 seconds and the last are kept, so the filmstrip still moves; DOM
   snapshots, network and console are untouched), and step pictures point at the frames inside the Playwright trace

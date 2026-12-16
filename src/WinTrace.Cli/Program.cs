@@ -12,13 +12,21 @@ using WinTrace.Cli;
 
 const string Usage = @"wintrace - inspect WinTrace traces and live Windows UI
 
-  wintrace tail [<folder>] [--follow]
-      The test running now (from its live trace): current group and step, time in the step, errors so far,
-      last steps. --follow refreshes every 2 s until the test finishes.
+  wintrace diagnose <trace.zip|.html|folder> [--max-tokens <n>] [--json]
+      Start here when a test failed: the cause (locator typo, timing, disabled element, other window, app busy,
+      lost driver...), the fix (for a mistyped locator, the exact value to replace and where), the error, and only
+      the part of the UI tree that matters, with refs like e12. About 300 to 900 tokens; --max-tokens caps the UI
+      part (default 600). Exit code 1 if the test failed.
 
-  wintrace recover [<folder>] [--keep]
-      Turn live traces left by tests that never finished (process killed, timeout, run stopped) into
-      *_aborted traces (zip, HTML, .md).
+  wintrace inspect <trace.zip|.html|folder> [--step <n>] [--tree] [--extract <dir> [--all]] [--markdown] [--sizes] [--json]
+      Details of one step (default: the step where the test failed): error, stack trace, parameters,
+      UI elements similar to the locator that failed, and the UI tree (--tree).
+      --extract saves the step's screenshots and prints their paths; with --all, those of every step.
+      --markdown prints the full Markdown report (as written next to failed traces).
+      --sizes shows where the trace's bytes go (Playwright trace and its screencast, screenshots, video...).
+
+  wintrace summary <trace.zip|.html|folder> [--json]
+      Steps and the test outcome. Exit code 1 if the test failed.
 
   wintrace list [<folder>] [--failed] [--limit <n>] [--json]
       Traces under a folder (default: current), newest first, with outcome and failing step.
@@ -29,29 +37,8 @@ const string Usage = @"wintrace - inspect WinTrace traces and live Windows UI
       Writes wintrace-run-report.md in the folder; --azdo also publishes it to the Azure DevOps run summary
       (automatic when TF_BUILD is set).
 
-  wintrace diagnose <trace.zip|.html|folder> [--max-tokens <n>] [--json]
-      Start here when a test failed: the cause (locator typo, timing, disabled element, other window, app busy,
-      lost driver...), the fix (for a mistyped locator, the exact value to replace and where), the error, and only
-      the part of the UI tree that matters, with refs like e12. About 300 to 900 tokens; --max-tokens caps the UI
-      part (default 600). Exit code 1 if the test failed.
-
-  wintrace summary <trace.zip|.html|folder> [--json]
-      Steps and the test outcome. Exit code 1 if the test failed.
-
-  wintrace inspect <trace.zip|.html|folder> [--step <n>] [--tree] [--extract <dir> [--all]] [--markdown] [--sizes] [--json]
-      Details of one step (default: the step where the test failed): error, stack trace, parameters,
-      UI elements similar to the locator that failed, and the UI tree (--tree).
-      --extract saves the step's screenshots and prints their paths; with --all, those of every step.
-      --markdown prints the full Markdown report (as written next to failed traces).
-      --sizes shows where the trace's bytes go (Playwright trace and its screencast, screenshots, video...).
-
   wintrace show <trace.zip|.html|folder> [--out <file.html>] [--no-open]
       Build the HTML report and open it.
-
-  wintrace merge <trace.zip|playwright.zip> [<playwright.zip>...] [--out <file.zip>] [--title <title>] [--screencast all]
-      Combine a WinTrace trace with Playwright traces (one timeline, kept for Playwright's viewer), or turn
-      Playwright traces alone into a WinTrace trace. Writes the zip, the HTML report and the .md. Screencast
-      frames no step uses are left out (one every 2 s is kept for the filmstrip); --screencast all keeps them.
 
   wintrace snapshot [--url <driver-url>] (--window <title> | --session <id> | --root) [--find <text>]
                     [--verify <locator>]... [--tree] [--out <tree.xml>] [--screenshot <file.png>] [--automation-name <name>] [--json]
@@ -61,6 +48,19 @@ const string Usage = @"wintrace - inspect WinTrace traces and live Windows UI
       native and as the equivalent XPath (accessibilityid=<id>, name=<name>, classname=<class>,
       xpath=<xpath>, or a recorded target like ""By.Name: Save""). Repeatable; skips reading the tree unless
       --find, --out or --tree is given. Default URL: http://127.0.0.1:4723.
+
+  wintrace tail [<folder>] [--follow]
+      The test running now (from its live trace): current group and step, time in the step, errors so far,
+      last steps. --follow refreshes every 2 s until the test finishes.
+
+  wintrace recover [<folder>] [--keep]
+      Turn live traces left by tests that never finished (process killed, timeout, run stopped) into
+      *_aborted traces (zip, HTML, .md).
+
+  wintrace merge <trace.zip|playwright.zip> [<playwright.zip>...] [--out <file.zip>] [--title <title>] [--screencast all]
+      Combine a WinTrace trace with Playwright traces (one timeline, kept for Playwright's viewer), or turn
+      Playwright traces alone into a WinTrace trace. Writes the zip, the HTML report and the .md. Screencast
+      frames no step uses are left out (one every 2 s is kept for the filmstrip); --screencast all keeps them.
 
   wintrace --version
 

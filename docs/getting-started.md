@@ -11,6 +11,7 @@ the traces out of CI.
 - [Recording steps](#recording-steps)
 - [Page objects](#page-objects)
 - [Publishing traces from CI](#publishing-traces-from-ci)
+- [When a test fails](#when-a-test-fails)
 
 ## Install
 
@@ -167,6 +168,14 @@ cause, marked new, recurring or intermittent, published to the Azure DevOps Summ
 
 Each failed test leaves a `.zip`, a self-contained `.html`, a `.md` summary and the failure screenshot. The `.md`
 reads well in CI logs and artifact viewers. With `EmbedVideoInHtml = false`, keep the `.html` together with its
-`<name>_files` folder.
+`<name>_files` folder. Keeping only the `.html` is enough: the `wintrace` commands read it like the zip.
+
+## When a test fails
+
+| You are | Start with |
+|---|---|
+| A person | Open the `.html`. The bar at the top says why the test failed and what to change; click it to go to the step. |
+| An AI agent, or in a terminal | `wintrace diagnose TestResults` (install once: `dotnet tool install -g WinTrace.Cli`), then the `.md` next to the trace. See [AI agents](ai-agents.md#debugging-a-failed-test-from-its-trace). |
+| Looking at a whole run | `wintrace report TestResults` groups the failures by cause. See [Run report](run-report.md). |
 
 Next: [Using the viewer](viewer.md).
