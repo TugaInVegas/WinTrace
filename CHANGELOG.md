@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.11.0
 
 ### Added
 - Child traces ([docs/child-traces.md](docs/child-traces.md)): the traces of code a test calls in other projects join
