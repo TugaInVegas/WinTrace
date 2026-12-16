@@ -24,7 +24,7 @@ var session = new TraceSession(testName, source, outputDir: "TestResults/WinTrac
     WriteHtml = true,            // default: write the HTML report next to the zip
     EmbedVideoInHtml = true,     // default: the HTML is a single file, video included
     WriteMarkdown = true,        // default: also a .md report and the failure screenshot
-    EmbedPlaywrightTracesInHtml = true,  // default: merged Playwright traces go inside the HTML
+    HtmlPlaywrightTrace = HtmlPlaywrightTrace.Embed,  // default: merged Playwright traces go inside the HTML
     SaveRecoveredErrors = false, // default: a passed test is not saved just because a step threw and was recovered
     SavePassedSummary = false    // default: nothing is written for a passed test (true: a few-KB steps-only trace)
 };
@@ -59,6 +59,7 @@ file names are removed from the test name.
 | `CallSiteDepth` | `3` | How many of your own frames to keep. |
 | `CallSiteSkip` | empty | Type or namespace prefixes to leave out of call sites (helpers you cannot mark with attributes). |
 | `CaptureEnvironment` | `true` | Record screen, display scaling, Remote Desktop or console session, interactive session and whether the screen was locked, at the start and the end. |
+| `PlaywrightScreencast` | `StepFrames` | Which screencast frames of a merged Playwright trace to keep: `StepFrames` (the ones steps show, one every 2 seconds, and the last) or `All`. See [Trace size](#trace-size). |
 
 **Call sites.** WinTrace skips its own frames, framework code (`System`, `Microsoft`, `OpenQA`...) and lambda bodies,
 and collapses consecutive frames of one type to the outermost (the method other code called), so a helper with an
@@ -231,6 +232,42 @@ The viewer plays the segment that covers the selected step and shows "No recordi
 By default the video is embedded in the HTML, so the report is a single file that works as a CI attachment.
 For very long recordings, set `EmbedVideoInHtml = false`: the video is then copied to `<name>_files/` next to the
 HTML and passed to the `attach` callback too.
+
+## Trace size
+
+Each failed trace writes a `.zip`, an `.html` and a `.md`. Every `.md` ends with a line such as
+`Trace size: zip 7.5 MB, html 10.2 MB; Playwright trace 7.5 MB (screencast 6.2 MB in 261 frames, 21.5 MB before
+unused frames were left out)`, the run report gives the total of the run (and warns above 250 MB), and
+`wintrace inspect <trace> --sizes` lists where the bytes go.
+
+What usually makes a trace large, and the setting for it:
+
+| Part | Setting |
+|---|---|
+| Playwright screencast frames (a merged Playwright trace records one every ~125 ms) | `TraceOptions.PlaywrightScreencast` (default `StepFrames`, see below) |
+| The Playwright trace inside the HTML | `TraceSession.HtmlPlaywrightTrace` |
+| Desktop screenshots | `AppiumTraceSource.Compression`, `TraceOptions.ScreenshotBefore` ([Smaller screenshots](#smaller-screenshots)) |
+| Video | `TraceSession.EmbedVideoInHtml`, frame rate in `StartVideo` |
+| UI trees | `TraceOptions.Snapshots` |
+
+**Playwright screencast.** With `StepFrames`, the merged Playwright trace keeps the frames that WinTrace steps
+show, one frame every 2 seconds so Playwright's filmstrip still moves, and the last frame. DOM snapshots, network,
+console and sources are untouched, and the trace still opens in Playwright's viewer. Step pictures are not copied:
+they point at the frames inside the Playwright trace. `All` keeps the trace exactly as Playwright wrote it;
+`wintrace merge ... --screencast all` does the same after the fact.
+
+**Playwright trace in the HTML.**
+
+| `HtmlPlaywrightTrace` | The HTML | Opening it in Playwright's viewer |
+|---|---|---|
+| `Embed` (default) | One self-contained file; step pictures are read from the embedded trace, so nothing is stored twice | The viewer's **Download trace** |
+| `FromTraceZip` | Smaller: the Playwright trace stays only in the WinTrace zip next to it | The viewer takes it out of the zip (served over http, or you pick the zip) |
+| `Files` | The Playwright zip is copied next to the HTML (`<name>_files/`) and passed to `attach` | Next to the HTML |
+
+`EmbedPlaywrightTracesInHtml = false` is the same as `Files`.
+
+**Only one file to keep?** The `.html` alone is enough: `wintrace summary/inspect/diagnose/show` read it like the
+zip, and the CLI uses it when a folder has the HTML of a trace but not its zip.
 
 ## Smaller screenshots
 

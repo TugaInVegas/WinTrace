@@ -80,10 +80,46 @@ namespace WinTrace
         public string? PlaywrightVersion { get; set; }
         /// <summary>Number of web actions imported from it.</summary>
         public int Actions { get; set; }
+        /// <summary>Screencast frames kept in it (see <see cref="PlaywrightScreencast"/>).</summary>
+        public int Frames { get; set; }
+        /// <summary>Size of the trace before frames no step uses were left out; null when it is kept whole.</summary>
+        public long? OriginalBytes { get; set; }
         /// <summary>Key of the embedded copy in the HTML report's resources (set on export).</summary>
         public string? Embedded { get; set; }
         /// <summary>Relative URL of the copy next to the HTML report when not embedded (set on export).</summary>
         public string? Src { get; set; }
+        /// <summary>
+        /// File name of the trace zip next to the HTML report that holds this Playwright trace, when the report neither
+        /// embeds nor copies it (<see cref="HtmlPlaywrightTrace.FromTraceZip"/>; set on export).
+        /// </summary>
+        public string? InTraceZip { get; set; }
+    }
+
+    /// <summary>Which screencast frames of an imported Playwright trace are kept.</summary>
+    public enum PlaywrightScreencast
+    {
+        /// <summary>
+        /// The frames steps use as screenshots, plus one every 2 seconds for the filmstrip (default). DOM snapshots,
+        /// network and console stay whole; Playwright's trace viewer opens it with a sparser filmstrip. Most of a
+        /// Playwright trace is screencast frames, so this is usually a third or less of the original size.
+        /// </summary>
+        StepFrames,
+        /// <summary>Keep the Playwright trace exactly as written.</summary>
+        All
+    }
+
+    /// <summary>How the HTML report carries imported Playwright traces (for the "Playwright trace" button).</summary>
+    public enum HtmlPlaywrightTrace
+    {
+        /// <summary>Inside the HTML, so the one file is enough (default).</summary>
+        Embed,
+        /// <summary>Copied to <c>&lt;name&gt;_files/</c> next to the HTML.</summary>
+        Files,
+        /// <summary>
+        /// Not copied: the viewer reads it from the trace zip next to the HTML (asks for the file when opened from disk).
+        /// The smallest HTML when the trace zip is kept or published with it.
+        /// </summary>
+        FromTraceZip
     }
 
     public sealed class TraceMetadata
@@ -152,6 +188,11 @@ namespace WinTrace
         /// </summary>
         public ISet<string> RedactParams { get; set; } =
             new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "password", "secret", "token" };
+        /// <summary>
+        /// Which screencast frames of imported Playwright traces to keep (default
+        /// <see cref="WinTrace.PlaywrightScreencast.StepFrames"/>: the ones steps use, plus one every 2 seconds).
+        /// </summary>
+        public PlaywrightScreencast PlaywrightScreencast { get; set; } = PlaywrightScreencast.StepFrames;
     }
 
     /// <summary>

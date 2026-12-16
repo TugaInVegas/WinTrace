@@ -68,4 +68,29 @@ public class JsonOutputTests
             "<Window Name=\"Orders\" AutomationId=\"main\"><ToolBar AutomationId=\"toolbar\"><Button Name=\"New\" AutomationId=\"btnNew\"/>" +
             "<Button Name=\"Save\" AutomationId=\"btnSave\" IsEnabled=\"True\"/></ToolBar></Window>";
     }
+
+    [Fact]
+    public void Inspect_sizes_and_html_input()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "wintrace-tests", Guid.NewGuid().ToString("N"));
+        var s = new TraceSession("Sizes_Test", null, dir);
+        try { s.Recorder.Step("click", "By.Name: Save", () => throw new InvalidOperationException("not found")); } catch (InvalidOperationException) { }
+        var files = s.Finish(testFailed: true);
+        var zip = files.Single(f => f.EndsWith(".zip"));
+        var html = files.Single(f => f.EndsWith(".html"));
+
+        var (exit, json) = RunCli("inspect", zip, "--sizes", "--json");
+        Assert.Equal(0, exit);
+        using (var doc = JsonDocument.Parse(json))
+        {
+            Assert.Equal(1, doc.RootElement.GetProperty("schemaVersion").GetInt32());
+            Assert.True(doc.RootElement.GetProperty("bytes").GetInt64() > 0);
+            Assert.Contains(doc.RootElement.GetProperty("parts").EnumerateArray(), p => p.GetProperty("name").GetString() == "Events and metadata");
+        }
+
+        // The HTML stands in for the zip.
+        var (hexit, text) = RunCli("diagnose", html);
+        Assert.Equal(1, hexit);
+        Assert.Contains("not found", text);
+    }
 }

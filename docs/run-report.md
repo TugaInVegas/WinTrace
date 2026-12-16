@@ -32,6 +32,8 @@ same data for scripts and AI agents.
 - **Context** of each failed test (`SetContext`: environment, record ids).
 - **Environment warnings** from the traces: locked screen, non-interactive session, Remote Desktop, display scaling.
 - **Links** to each test's Markdown summary (or trace).
+- **Size** of what WinTrace wrote for the run, and its largest trace, with a warning above 250 MB
+  (`RunReport.SizeWarningBytes`). See [Trace size](configuration.md#trace-size).
 
 ## Comparison with the last passing run
 

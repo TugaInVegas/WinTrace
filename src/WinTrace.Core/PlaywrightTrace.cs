@@ -18,6 +18,10 @@ namespace WinTrace
         public Dictionary<string, byte[]> Resources { get; } = new Dictionary<string, byte[]>();
         public string? PlaywrightVersion { get; set; }
         public int Actions { get; set; }
+        /// <summary>Every screencast frame in the trace: the .trace file it is listed in, its time and its zip entry.</summary>
+        public List<(string TraceFile, double Time, string Entry)> Frames { get; } = new List<(string, double, string)>();
+        /// <summary>Zip entries of the frames used as step screenshots.</summary>
+        public HashSet<string> StepFrames { get; } = new HashSet<string>(StringComparer.Ordinal);
     }
 
     /// <summary>
@@ -51,7 +55,14 @@ namespace WinTrace
                 return Read(zip, redact);
         }
 
-        public static PlaywrightImport Read(ZipArchive zip, ISet<string>? redact = null)
+        public static PlaywrightImport Read(ZipArchive zip, ISet<string>? redact = null) => Read(zip, redact, null);
+
+        /// <summary>
+        /// As <see cref="Read(ZipArchive, ISet{string})"/>. With <paramref name="frameContainer"/> (the resource id the
+        /// Playwright zip is stored under), step screenshots are references into it (<see cref="TraceResources"/>) instead
+        /// of copies in <see cref="PlaywrightImport.Resources"/>.
+        /// </summary>
+        public static PlaywrightImport Read(ZipArchive zip, ISet<string>? redact, string? frameContainer)
         {
             var result = new PlaywrightImport();
             var stacks = ReadStacks(zip);
@@ -60,7 +71,7 @@ namespace WinTrace
             {
                 var prefix = entry.FullName.Substring(0, entry.FullName.Length - ".trace".Length);
                 var network = zip.GetEntry(prefix + ".network");
-                ReadTraceFile(zip, entry, network, stacks, redact, result);
+                ReadTraceFile(zip, entry, network, stacks, redact, frameContainer, result);
             }
             return result;
         }
@@ -71,7 +82,17 @@ namespace WinTrace
         /// under <c>playwright/</c>. Returns the reference added to <paramref name="meta"/>.
         /// </summary>
         public static PlaywrightTraceRef Merge(TraceMetadata meta, List<TraceEvent> events, IDictionary<string, byte[]> resources,
-            string playwrightZip, ISet<string>? redact = null)
+            string playwrightZip, ISet<string>? redact = null) =>
+            Merge(meta, events, resources, playwrightZip, redact, PlaywrightScreencast.StepFrames);
+
+        /// <summary>
+        /// As <see cref="Merge(TraceMetadata, List{TraceEvent}, IDictionary{string, byte[]}, string, ISet{string})"/>. Step
+        /// screenshots of web steps point to frames inside the kept Playwright zip (no copies). With
+        /// <see cref="PlaywrightScreencast.StepFrames"/> the kept zip holds only the screencast frames steps use, plus one
+        /// every 2 seconds for the filmstrip; DOM snapshots, network and console stay whole.
+        /// </summary>
+        public static PlaywrightTraceRef Merge(TraceMetadata meta, List<TraceEvent> events, IDictionary<string, byte[]> resources,
+            string playwrightZip, ISet<string>? redact, PlaywrightScreencast screencast)
         {
             var bytes = File.ReadAllBytes(playwrightZip);
             var name = "playwright/" + Path.GetFileName(playwrightZip);
@@ -84,9 +105,20 @@ namespace WinTrace
             PlaywrightImport import;
             using (var ms = new MemoryStream(bytes))
             using (var zip = new ZipArchive(ms, ZipArchiveMode.Read))
-                import = Read(zip, redact);
+                import = Read(zip, redact, name);
             reference.PlaywrightVersion = import.PlaywrightVersion;
             reference.Actions = import.Actions;
+            reference.Frames = import.Frames.Count;
+            if (screencast == PlaywrightScreencast.StepFrames)
+            {
+                var (slim, kept) = KeepFrames(bytes, import, FilmstripMs);
+                if (slim.Length < bytes.Length)
+                {
+                    reference.OriginalBytes = bytes.Length;
+                    reference.Frames = kept;
+                    resources[name] = slim;
+                }
+            }
             foreach (var kv in import.Resources) resources[kv.Key] = kv.Value;
             // Keep offsets positive when the browser part started before the WinTrace session.
             if (import.Events.Count > 0)
@@ -113,6 +145,63 @@ namespace WinTrace
             return reference;
         }
 
+        const double FilmstripMs = 2000;
+
+        // The Playwright zip with only the frames steps use and one every intervalMs (per .trace file, plus its last
+        // frame), and the screencast-frame lines of the dropped frames taken out of the .trace files. Everything else
+        // (DOM snapshots, network, console, sources) is copied as is.
+        static (byte[] Bytes, int Kept) KeepFrames(byte[] original, PlaywrightImport import, double intervalMs)
+        {
+            if (import.Frames.Count == 0) return (original, 0);
+            var keep = new HashSet<string>(import.StepFrames, StringComparer.Ordinal);
+            foreach (var group in import.Frames.GroupBy(f => f.TraceFile))
+            {
+                var last = double.NegativeInfinity;
+                foreach (var f in group.OrderBy(f => f.Time))
+                {
+                    if (keep.Contains(f.Entry)) { last = f.Time; continue; }
+                    if (f.Time - last >= intervalMs) { keep.Add(f.Entry); last = f.Time; }
+                }
+                keep.Add(group.OrderBy(f => f.Time).Last().Entry);
+            }
+            var all = new HashSet<string>(import.Frames.Select(f => f.Entry), StringComparer.Ordinal);
+            if (keep.Count >= all.Count) return (original, all.Count);
+
+            using (var input = new ZipArchive(new MemoryStream(original, false), ZipArchiveMode.Read))
+            using (var output = new MemoryStream())
+            {
+                using (var zip = new ZipArchive(output, ZipArchiveMode.Create, true))
+                    foreach (var e in input.Entries)
+                    {
+                        if (all.Contains(e.FullName) && !keep.Contains(e.FullName)) continue;
+                        var media = e.FullName.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase) || e.FullName.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase)
+                                    || e.FullName.EndsWith(".png", StringComparison.OrdinalIgnoreCase) || e.FullName.EndsWith(".webm", StringComparison.OrdinalIgnoreCase);
+                        var copy = zip.CreateEntry(e.FullName, media ? CompressionLevel.NoCompression : CompressionLevel.Optimal);
+                        copy.LastWriteTime = e.LastWriteTime;
+                        using (var dst = copy.Open())
+                        {
+                            if (e.FullName.EndsWith(".trace", StringComparison.OrdinalIgnoreCase))
+                            {
+                                var w = new StreamWriter(dst, new UTF8Encoding(false)) { NewLine = "\n" };
+                                foreach (var line in Lines(e))
+                                    if (!(line.Contains("\"screencast-frame\"") && FrameEntry(line) is string f && all.Contains(f) && !keep.Contains(f)))
+                                        w.WriteLine(line);
+                                w.Flush();
+                            }
+                            else using (var src = e.Open()) src.CopyTo(dst);
+                        }
+                    }
+                return (output.ToArray(), keep.Count(all.Contains));
+            }
+        }
+
+        static string? FrameEntry(string line)
+        {
+            using var doc = ParseLine(line);
+            if (doc == null || Str(doc.RootElement, "type") != "screencast-frame") return null;
+            return Str(doc.RootElement, "sha1") is string sha ? "resources/" + sha : Str(doc.RootElement, "file");
+        }
+
         sealed class Call
         {
             public string Id = "";
@@ -124,7 +213,7 @@ namespace WinTrace
         }
 
         static void ReadTraceFile(ZipArchive zip, ZipArchiveEntry traceEntry, ZipArchiveEntry? networkEntry,
-            Dictionary<string, string> stacks, ISet<string>? redact, PlaywrightImport result)
+            Dictionary<string, string> stacks, ISet<string>? redact, string? frameContainer, PlaywrightImport result)
         {
             double wallTime = 0, monotonicTime = 0;
             var calls = new Dictionary<string, Call>();
@@ -216,6 +305,7 @@ namespace WinTrace
                 }
 
             frames.Sort((a, b) => a.Time.CompareTo(b.Time));
+            foreach (var f in frames) result.Frames.Add((traceEntry.FullName, f.Time, f.File));
             string? Frame(double time, bool after)
             {
                 if (frames.Count == 0) return null;
@@ -225,6 +315,8 @@ namespace WinTrace
                 if (pick == null) return null;
                 var entry = zip.GetEntry(pick.Value.File);
                 if (entry == null) return null;
+                result.StepFrames.Add(pick.Value.File);
+                if (frameContainer != null) return TraceResources.Reference(frameContainer, pick.Value.File);
                 byte[] bytes;
                 using (var st = entry.Open()) using (var ms = new MemoryStream()) { st.CopyTo(ms); bytes = ms.ToArray(); }
                 string hash;

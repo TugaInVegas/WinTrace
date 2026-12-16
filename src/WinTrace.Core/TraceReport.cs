@@ -14,8 +14,17 @@ namespace WinTrace
     public static class TraceReport
     {
         public static string Markdown(TraceMetadata meta, IReadOnlyList<TraceEvent> events, Func<string, byte[]?> resource,
-            string? traceFile = null, string? htmlFile = null, string? failureImageFile = null)
+            string? traceFile = null, string? htmlFile = null, string? failureImageFile = null) =>
+            Markdown(meta, events, resource, traceFile, htmlFile, failureImageFile, null);
+
+        /// <summary>
+        /// As <see cref="Markdown(TraceMetadata, IReadOnlyList{TraceEvent}, Func{string, byte[]}, string, string, string)"/>,
+        /// ending with <paramref name="sizeLine"/> (see <see cref="TraceSizes.Line"/>) when given.
+        /// </summary>
+        public static string Markdown(TraceMetadata meta, IReadOnlyList<TraceEvent> events, Func<string, byte[]?> resource,
+            string? traceFile, string? htmlFile, string? failureImageFile, string? sizeLine)
         {
+            resource = TraceResources.Resolver(resource);
             var inv = CultureInfo.InvariantCulture;
             string Secs(double ms) => (ms / 1000).ToString("0.00", inv) + " s";
             string Off(TraceEvent e) => "+" + (e.Start - meta.Started).TotalSeconds.ToString("0.00", inv) + " s";
@@ -230,6 +239,7 @@ namespace WinTrace
                   .Append("wintrace inspect \"").Append(traceFile).AppendLine("\" --tree")
                   .Append("wintrace inspect \"").Append(traceFile).AppendLine("\" --extract screenshots --all")
                   .AppendLine("```");
+            if (sizeLine != null) sb.AppendLine().Append("Trace size: ").AppendLine(sizeLine);
             return sb.ToString();
         }
 

@@ -94,7 +94,8 @@ What agents get:
   a cause code (locator typo, timing, disabled element, another window, app busy, lost driver...), the fix (for a
   mistyped locator, the value to replace and the file and line) and only the part of the UI tree that matters.
 - **`wintrace list TestResults --failed`** and **`wintrace inspect TestResults`**: failed tests after a run and the
-  newest failure in detail (similar elements with suggested locators, stack trace, `--tree`, `--extract`, `--json`).
+  newest failure in detail (similar elements with suggested locators, stack trace, `--tree`, `--extract`, `--json`,
+  `--sizes` for where a trace's bytes go). Every command reads the `.html` report too, when the zip was not kept.
 - **`wintrace snapshot --window "<title>" --find <text>`**: the live UI tree of the running app with a locator per
   element, to write new tests with real locators instead of guesses; `--verify accessibilityid=<id>` measures a
   locator (how many matches, native vs XPath lookup time).

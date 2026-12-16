@@ -235,4 +235,29 @@ public class RunComparisonTests
         Assert.Contains("Web steps (merged Playwright traces) and the video are added when a test finishes", md);
         Assert.DoesNotContain("assertion", md);
     }
+
+    [Fact]
+    public void Header_gives_the_size_of_the_run_and_warns_when_it_is_large()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "wintrace-report", Guid.NewGuid().ToString("N"));
+        var current = Path.Combine(root, "current");
+        Directory.CreateDirectory(current);
+        foreach (var test in new[] { "A", "B" })
+        {
+            var s = new TraceSession(test, null, current) { WriteHtml = false };
+            try { s.Recorder.Step("click", "By.Name: Save", () => throw new InvalidOperationException("boom")); } catch { }
+            s.Finish(true);
+        }
+        var report = RunReport.Build(current, Directory.GetFiles(current, "*.zip"));
+
+        var zips = Directory.GetFiles(current, "*.zip").Sum(f => new FileInfo(f).Length);
+        Assert.True(report.OutputBytes >= zips);
+        Assert.NotNull(report.LargestOutput);
+        var md = report.ToMarkdown();
+        Assert.Contains("- WinTrace output: ", md);
+        Assert.DoesNotContain("**Size:**", md);
+
+        report.SizeWarningBytes = 1;
+        Assert.Contains("**Size:** this run wrote", report.ToMarkdown());
+    }
 }

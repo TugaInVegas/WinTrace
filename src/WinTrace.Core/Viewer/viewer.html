@@ -135,7 +135,8 @@ kbd{font:12px var(--mono);border:1px solid var(--line);border-bottom-width:2px;b
 </div>
 <div class="overlay" id="lightbox" hidden><img id="lbimg" alt=""><div class="lbbar"><button id="lbprev" aria-label="Previous">←</button><span id="lbcap"></span><button id="lbnext" aria-label="Next">→</button><button id="lbclose">Close (Esc)</button></div></div>
 <div class="overlay" id="pw" hidden><div class="dialog" role="dialog" aria-label="Playwright trace" style="max-width:620px"><h2>Playwright trace</h2>
- <p class="mut" style="margin-top:0">The web steps here come from a Playwright trace, kept whole. Open it in Playwright's trace viewer for DOM
+ <p class="mut" style="margin-top:0">The web steps here come from a Playwright trace (DOM snapshots, network and console whole; screencast frames may be
+ thinned to the ones the steps use). Open it in Playwright's trace viewer for DOM
  snapshots, network requests, console and source.</p><div class="pwlist" id="pwlist"></div>
  <p style="text-align:right;margin:12px 0 0"><button id="pwClose">Close</button></p></div></div>
 <div class="overlay" id="help" hidden><div class="dialog" role="dialog" aria-label="Keyboard shortcuts"><h2>Keyboard shortcuts</h2><table>
@@ -164,6 +165,11 @@ $('#themeBtn').onclick=toggleTheme;
 if(!D){$('#empty').textContent='No trace data in this file. Build reports with TraceRecorder.SaveHtml or "wintrace show trace.zip".';return}
 
 const R=D.resources||{},EV=D.events||[];
+// Base64 payloads (videos, Playwright traces) decoded once.
+const BIN={};function bytesOf(k){if(!BIN[k]){const s=atob(R[k]),a=new Uint8Array(s.length);for(let i=0;i<s.length;i++)a[i]=s.charCodeAt(i);BIN[k]=a}return BIN[k]}
+// Step images of web steps are frames inside the embedded Playwright trace: shown from there, not stored twice.
+for(const k in R){const m=typeof R[k]==='string'&&/^zipref:(\d+):(\d+):([^:]+):(.*)$/.exec(R[k]);if(!m)continue;
+  R[k]=R[m[4]]?URL.createObjectURL(new Blob([bytesOf(m[4]).subarray(+m[1],+m[1]+ +m[2])],{type:m[3]})):''}
 const t0=Date.parse(D.meta.started);
 const off=e=>Date.parse(e.start)-t0;
 const total=Math.max(1,...EV.map(e=>off(e)+(e.durationMs||0)));
@@ -172,7 +178,7 @@ const errors=EV.filter(e=>e.kind==='error');
 // Web events come from Playwright traces merged into this one; show origins only when both kinds are present.
 const isWeb=e=>e.origin==='web';
 const mixed=EV.some(isWeb)&&EV.some(e=>!isWeb(e));
-const pwTraces=(D.meta.playwrightTraces||[]).filter(p=>p.src||(p.embedded&&R[p.embedded]));
+const pwTraces=(D.meta.playwrightTraces||[]).filter(p=>p.src||p.inTraceZip||(p.embedded&&R[p.embedded]));
 // Failures caused by a nested step's failure share its capture and are not counted twice.
 const rootErrors=errors.filter(e=>!e.causeSeq);
 // The outcome reported by the test framework wins; old traces fall back to "any step failed".
@@ -465,15 +471,35 @@ function treeTab(e,body){
 const visibleIdx=()=>items.filter(it=>!it.row.hidden).map(it=>it.i);
 // Playwright traces: download the original zip (embedded or next to the report) and open Playwright's trace viewer.
 const pwDlg=$('#pw');
-function pwBlobUrl(p){if(p.blobUrl)return p.blobUrl;if(p.embedded){const bin=atob(R[p.embedded]),a=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)a[i]=bin.charCodeAt(i);
-  p.blobUrl=URL.createObjectURL(new Blob([a],{type:'application/zip'}))}else p.blobUrl=p.src;return p.blobUrl}
+function pwBlobUrl(p){if(p.blobUrl)return p.blobUrl;if(p.inTraceZip)return '';if(p.embedded)p.blobUrl=URL.createObjectURL(new Blob([bytesOf(p.embedded)],{type:'application/zip'}));else p.blobUrl=p.src;return p.blobUrl}
+// One entry of a zip, from its central directory (the trace zip stores Playwright traces uncompressed).
+async function zipEntry(buf,name){const v=new DataView(buf),u=new Uint8Array(buf),td=new TextDecoder();let e=-1;
+  for(let i=buf.byteLength-22;i>=Math.max(0,buf.byteLength-65557);i--)if(v.getUint32(i,true)===0x06054b50){e=i;break}
+  if(e<0)throw new Error('not a zip file');let q=v.getUint32(e+16,true);
+  for(let k=0,n=v.getUint16(e+10,true);k<n;k++){const m=v.getUint16(q+10,true),cs=v.getUint32(q+20,true),nl=v.getUint16(q+28,true),xl=v.getUint16(q+30,true),cl=v.getUint16(q+32,true),off=v.getUint32(q+42,true);
+    if(td.decode(u.subarray(q+46,q+46+nl))===name){const d=off+30+v.getUint16(off+26,true)+v.getUint16(off+28,true),data=u.slice(d,d+cs);
+      if(m===0)return data;if(m===8)return new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+      throw new Error('unsupported compression')}q+=46+nl+xl+cl}
+  throw new Error(name+' is not in this zip')}
+// Playwright trace kept only in the trace zip next to this report: fetch it over http, or ask for the file from disk.
+function pwFromZip(p,btn,msg){const dl=()=>{const l=document.createElement('a');l.href=p.blobUrl;l.download=p.file.split('/').pop();document.body.appendChild(l);l.click();l.remove();
+    msg.textContent='Downloaded. Now open trace.playwright.dev and drop it there.'},
+  done=a=>{p.blobUrl=URL.createObjectURL(new Blob([a],{type:'application/zip'}));dl()},
+  fail=err=>msg.textContent='Could not read it: '+err.message,
+  read=buf=>zipEntry(buf,p.file).then(done,fail);
+  if(p.blobUrl){dl();return}
+  if(/^https?:$/.test(location.protocol)){fetch(p.inTraceZip).then(r=>{if(!r.ok)throw new Error('HTTP '+r.status);return r.arrayBuffer()}).then(read).catch(()=>pick());return}
+  pick();
+  function pick(){const f=document.createElement('input');f.type='file';f.accept='.zip';f.onchange=()=>{if(f.files[0]){if(f.files[0].name!==p.inTraceZip)msg.textContent='Expected '+p.inTraceZip+'; trying anyway…';f.files[0].arrayBuffer().then(read,fail)}};f.click()}}
 function openPw(){
   const name=p=>p.file.split('/').pop();
   $('#pwlist').innerHTML=pwTraces.map((p,i)=>`<div><div class="row"><b>${esc(name(p))}</b><span class="mut">${p.actions} actions${p.playwrightVersion?' · Playwright '+esc(p.playwrightVersion):''}</span></div>
-    <div class="row" style="margin-top:6px"><a download="${esc(name(p))}" href="${esc(pwBlobUrl(p))}"><button tabindex="-1">1. Download trace</button></a>
+    <div class="row" style="margin-top:6px">${p.inTraceZip&&!p.blobUrl?`<button data-z="${i}" title="It is inside ${esc(p.inTraceZip)}, next to this report">1. Get trace from ${esc(p.inTraceZip)}</button>`:`<a download="${esc(name(p))}" href="${esc(pwBlobUrl(p))}"><button tabindex="-1">1. Download trace</button></a>`}
     <a href="https://trace.playwright.dev/" target="_blank" rel="noopener"><button tabindex="-1">2. Open trace.playwright.dev</button></a><span class="mut">and drop the file there (it stays in your browser)</span></div>
+    ${p.inTraceZip?`<div class="row mut" id="pwmsg${i}" style="margin-top:6px">Kept in ${esc(p.inTraceZip)} next to this report; you may be asked to choose that file.</div>`:''}
     <div class="row" style="margin-top:6px"><span class="mut">Or locally:</span><code id="pwcmd${i}">pwsh bin/Debug/net8.0/playwright.ps1 show-trace "${esc(name(p))}"</code><button data-c="${i}">Copy</button></div></div>`).join('');
   $('#pwlist').querySelectorAll('button[data-c]').forEach(b=>copyBtn(b,$('#pwcmd'+b.dataset.c).textContent));
+  $('#pwlist').querySelectorAll('button[data-z]').forEach(b=>b.onclick=()=>pwFromZip(pwTraces[+b.dataset.z],b,$('#pwmsg'+b.dataset.z)));
   pwDlg.hidden=false}
 if(pwTraces.length){$('#pwBtn').hidden=false;$('#pwBtn').onclick=openPw}
 $('#pwClose').onclick=()=>pwDlg.hidden=true;pwDlg.onclick=ev=>{if(ev.target===pwDlg)pwDlg.hidden=true};

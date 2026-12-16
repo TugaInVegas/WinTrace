@@ -29,27 +29,29 @@ const string Usage = @"wintrace - inspect WinTrace traces and live Windows UI
       Writes wintrace-run-report.md in the folder; --azdo also publishes it to the Azure DevOps run summary
       (automatic when TF_BUILD is set).
 
-  wintrace diagnose <trace.zip|folder> [--max-tokens <n>] [--json]
+  wintrace diagnose <trace.zip|.html|folder> [--max-tokens <n>] [--json]
       Start here when a test failed: the cause (locator typo, timing, disabled element, other window, app busy,
       lost driver...), the fix (for a mistyped locator, the exact value to replace and where), the error, and only
       the part of the UI tree that matters, with refs like e12. About 300 to 900 tokens; --max-tokens caps the UI
       part (default 600). Exit code 1 if the test failed.
 
-  wintrace summary <trace.zip|folder> [--json]
+  wintrace summary <trace.zip|.html|folder> [--json]
       Steps and the test outcome. Exit code 1 if the test failed.
 
-  wintrace inspect <trace.zip|folder> [--step <n>] [--tree] [--extract <dir> [--all]] [--markdown] [--json]
+  wintrace inspect <trace.zip|.html|folder> [--step <n>] [--tree] [--extract <dir> [--all]] [--markdown] [--sizes] [--json]
       Details of one step (default: the step where the test failed): error, stack trace, parameters,
       UI elements similar to the locator that failed, and the UI tree (--tree).
       --extract saves the step's screenshots and prints their paths; with --all, those of every step.
       --markdown prints the full Markdown report (as written next to failed traces).
+      --sizes shows where the trace's bytes go (Playwright trace and its screencast, screenshots, video...).
 
-  wintrace show <trace.zip|folder> [--out <file.html>] [--no-open]
+  wintrace show <trace.zip|.html|folder> [--out <file.html>] [--no-open]
       Build the HTML report and open it.
 
-  wintrace merge <trace.zip|playwright.zip> [<playwright.zip>...] [--out <file.zip>] [--title <title>]
-      Combine a WinTrace trace with Playwright traces (one timeline, originals kept for Playwright's viewer),
-      or turn Playwright traces alone into a WinTrace trace. Writes the zip, the HTML report and the .md.
+  wintrace merge <trace.zip|playwright.zip> [<playwright.zip>...] [--out <file.zip>] [--title <title>] [--screencast all]
+      Combine a WinTrace trace with Playwright traces (one timeline, kept for Playwright's viewer), or turn
+      Playwright traces alone into a WinTrace trace. Writes the zip, the HTML report and the .md. Screencast
+      frames no step uses are left out (one every 2 s is kept for the filmstrip); --screencast all keeps them.
 
   wintrace snapshot [--url <driver-url>] (--window <title> | --session <id> | --root) [--find <text>]
                     [--verify <locator>]... [--tree] [--out <tree.xml>] [--screenshot <file.png>] [--automation-name <name>] [--json]
@@ -62,7 +64,8 @@ const string Usage = @"wintrace - inspect WinTrace traces and live Windows UI
 
   wintrace --version
 
-A folder argument picks the newest failed trace in it (searching subfolders).
+A folder argument picks the newest failed trace in it (searching subfolders). The HTML report can stand in for
+the zip: every command that reads a trace reads it too.
 Text output is meant for people, CI logs and AI agents; --json is stable for scripts.";
 
 // Version of the --json output of report, summary, inspect and snapshot (docs/json-output.md). Raise it only when a
@@ -138,8 +141,12 @@ int Show()
     var outHtml = Path.GetFullPath(Opt("--out") ?? Path.ChangeExtension(zip, ".html"));
     var stem = Path.GetFileNameWithoutExtension(outHtml);
     var filesDir = Path.Combine(Path.GetDirectoryName(outHtml)!, stem + "_files");
-    var t = TraceReader.Read(zip, filesDir);
-    TraceHtmlExporter.Write(outHtml, t.Meta, t.Events, id => t.Resources.TryGetValue(id, out var b) ? b : null, t.VideoFiles);
+    if (TraceReader.IsHtml(zip) && Opt("--out") == null) outHtml = zip;
+    else
+    {
+        var t = TraceReader.Read(zip, filesDir);
+        TraceHtmlExporter.Write(outHtml, t.Meta, t.Events, t.Resource, t.VideoFiles);
+    }
     Console.WriteLine(outHtml);
     if (!args.Contains("--no-open"))
         try { Process.Start(new ProcessStartInfo(outHtml) { UseShellExecute = true }); }
@@ -343,6 +350,7 @@ int Merge()
 
     bool IsWinTrace(string path)
     {
+        if (TraceReader.IsHtml(path)) return true;
         using var z = System.IO.Compression.ZipFile.OpenRead(path);
         return z.GetEntry("events.ndjson") != null;
     }
@@ -367,7 +375,8 @@ int Merge()
         foreach (var p in playwright)
         {
             if (IsWinTrace(p)) { Console.Error.WriteLine($"{p} is a WinTrace trace; only the first argument can be one."); return 2; }
-            var r = PlaywrightTrace.Merge(t.Meta, t.Events, t.Resources, p, new WinTrace.TraceOptions().RedactParams);
+            var r = PlaywrightTrace.Merge(t.Meta, t.Events, t.Resources, p, new WinTrace.TraceOptions().RedactParams,
+                Opt("--screencast") is "all" ? PlaywrightScreencast.All : PlaywrightScreencast.StepFrames);
             Console.Error.WriteLine($"Merged {Path.GetFileName(p)}: {r.Actions} web actions" + (r.PlaywrightVersion != null ? $" (Playwright {r.PlaywrightVersion})" : ""));
         }
         if (t.Meta.Started == default) t.Meta.Started = DateTimeOffset.UtcNow;
@@ -377,7 +386,7 @@ int Merge()
             Path.GetFileNameWithoutExtension(inputs[0]) + "_merged.zip"));
         var stem = Path.Combine(Path.GetDirectoryName(output)!, Path.GetFileNameWithoutExtension(output));
         TraceArchive.Write(output, t.Meta, t.Events, t.Resources, t.VideoFiles);
-        byte[]? Res(string id) => t.Resources.TryGetValue(id, out var b) ? b : null;
+        byte[]? Res(string id) => t.Resource(id);
         var html = TraceHtmlExporter.Export(stem + ".html", t.Meta, t.Events, Res, t.VideoFiles, true, true)[0];
         File.WriteAllText(stem + ".md", TraceReport.Markdown(t.Meta, t.Events, Res, Path.GetFileName(output), Path.GetFileName(html)));
         Console.WriteLine(output);
@@ -548,7 +557,7 @@ int Summary(LoadedTrace t)
 
 object DiagnosisJson(Diagnosis d) => new { d.Cause, d.Confidence, d.Summary, d.Fix, d.LocatorFix };
 
-Func<string, byte[]?> ResourceOf(LoadedTrace t) => id => t.Resources.TryGetValue(id, out var b) ? b : null;
+Func<string, byte[]?> ResourceOf(LoadedTrace t) => t.Resource;
 
 int Diagnose(LoadedTrace t)
 {
@@ -589,8 +598,30 @@ int Diagnose(LoadedTrace t)
     return d.Outcome == "passed" ? 0 : 1;
 }
 
+int Sizes(LoadedTrace t)
+{
+    var html = TraceReader.IsHtml(zip);
+    var parts = html ? TraceSizes.Of(t) : TraceSizes.OfZip(zip);
+    var file = new FileInfo(zip).Length;
+    if (json)
+    {
+        Console.WriteLine(JsonSerializer.Serialize(new
+        {
+            schemaVersion = JsonSchemaVersion,
+            file = Path.GetFileName(zip), bytes = file,
+            parts = parts.Select(p => new { p.Name, p.Bytes, p.Files, p.Detail })
+        }, jsonOptions));
+        return 0;
+    }
+    Console.WriteLine($"{Path.GetFileName(zip)}: {TraceSizes.Mb(file)}" + (html ? " (sizes below are before base64, which adds about a third)" : ""));
+    foreach (var p in parts)
+        Console.WriteLine($"  {TraceSizes.Mb(p.Bytes),9}  {p.Name}" + (p.Files > 1 ? $" ({p.Files} files)" : "") + (p.Detail != null ? $": {p.Detail}" : ""));
+    return 0;
+}
+
 int Inspect(LoadedTrace t)
 {
+    if (args.Contains("--sizes")) return Sizes(t);
     if (t.Events.Count == 0) { Console.Error.WriteLine("The trace has no steps."); return 2; }
     TraceEvent? e;
     var stepArg = Opt("--step");
@@ -616,7 +647,7 @@ int Inspect(LoadedTrace t)
     var detailFrom = e.CauseSeq is int causeSeq ? t.Events.FirstOrDefault(x => x.Seq == causeSeq) ?? e : e;
     if (args.Contains("--markdown"))
     {
-        Console.WriteLine(TraceReport.Markdown(t.Meta, t.Events, id => t.Resources.TryGetValue(id, out var b) ? b : null, zip));
+        Console.WriteLine(TraceReport.Markdown(t.Meta, t.Events, t.Resource, zip));
         return 0;
     }
 

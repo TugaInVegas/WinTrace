@@ -13,6 +13,13 @@
 - The `.md` report and the HTML viewer open with the same diagnosis; `inspect` prints the cause and fix first and
   `inspect --json` has a `diagnosis` field.
 - `UiElement` reads `IsEnabled`, `IsOffscreen` and `HasKeyboardFocus` from the snapshot, and has its `Index` in the tree.
+- `TraceOptions.PlaywrightScreencast` (`StepFrames` by default, or `All`) and `wintrace merge --screencast all`.
+- `TraceSession.HtmlPlaywrightTrace`: `Embed` (default), `FromTraceZip` (the HTML takes the Playwright trace from the
+  WinTrace zip next to it) or `Files`. `EmbedPlaywrightTracesInHtml` stays and maps to `Embed`/`Files`.
+- Trace sizes: every `.md` ends with a `Trace size:` line, the run report gives the total of the run and warns above
+  250 MB, and `wintrace inspect <trace> --sizes [--json]` lists where the bytes go. `TraceSizes` in Core.
+- The CLI (`summary`, `inspect`, `diagnose`, `show`, `list`, `report`, `merge`) and `TraceReader.Read` read the `.html`
+  report as well as the zip, and use the HTML when a folder has it without its zip.
 
 ### Changed
 - The `.md` of a failed test is much smaller for agents (about a third on a typical trace): the UI tree shows only the
@@ -22,6 +29,13 @@
   the failure.
 - `inspect` text lists similar elements with the locator checked against the UI tree, like the `.md`.
 - `summary` points to `wintrace diagnose` for a failed test.
+- Failed traces with a merged Playwright trace are about a third of the size: screencast frames no step shows are
+  left out of the Playwright trace (one every 2 seconds and the last are kept, so the filmstrip still moves; DOM
+  snapshots, network and console are untouched), and step pictures point at the frames inside the Playwright trace
+  instead of being copied. On a 106-second test with 849 frames: zip 21.5 MB to 7.5 MB, HTML 29 MB to 10 MB, still one
+  self-contained file.
+- The HTML stores data without escaping base64 (`+` was `\u002B`), and step pictures inside an embedded Playwright
+  trace are read from it instead of being stored twice.
 
 ## 0.9.0
 

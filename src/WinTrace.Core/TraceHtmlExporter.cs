@@ -30,9 +30,25 @@ namespace WinTrace
         /// hand them to Playwright's trace viewer.
         /// </summary>
         public static IReadOnlyList<string> Export(string path, TraceMetadata meta, IEnumerable<TraceEvent> events, Func<string, byte[]?> resource,
-            IDictionary<string, string>? videoFiles, bool embedVideo, bool embedPlaywrightTraces)
+            IDictionary<string, string>? videoFiles, bool embedVideo, bool embedPlaywrightTraces) =>
+            Export(path, meta, events, resource, videoFiles, embedVideo,
+                embedPlaywrightTraces ? HtmlPlaywrightTrace.Embed : HtmlPlaywrightTrace.Files, null);
+
+        /// <summary>
+        /// As <see cref="Export(string, TraceMetadata, IEnumerable{TraceEvent}, Func{string, byte[]}, IDictionary{string, string}, bool)"/>,
+        /// choosing how Playwright traces are carried. <paramref name="traceZipName"/> is the trace zip next to the HTML,
+        /// used by <see cref="HtmlPlaywrightTrace.FromTraceZip"/> (without it that mode falls back to <c>Files</c>).
+        /// </summary>
+        public static IReadOnlyList<string> Export(string path, TraceMetadata meta, IEnumerable<TraceEvent> events, Func<string, byte[]?> resource,
+            IDictionary<string, string>? videoFiles, bool embedVideo, HtmlPlaywrightTrace playwright, string? traceZipName)
         {
-            var opts = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+            resource = TraceResources.Resolver(resource);
+            var opts = new JsonSerializerOptions
+            {
+                PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+                // Fewer escapes in the (mostly base64) payload; "</" and "<!--" are escaped below for the <script> block.
+                Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+            };
             var evs = events.OrderBy(e => e.Seq).ToList();
             var written = new List<string> { path };
             var res = new Dictionary<string, string>();
@@ -42,8 +58,7 @@ namespace WinTrace
                     if (id == null || res.ContainsKey(id)) continue;
                     var bytes = resource(id);
                     if (bytes == null) continue;
-                    res[id] = id.EndsWith(".png") ? "data:image/png;base64," + Convert.ToBase64String(bytes)
-                        : id.EndsWith(".jpg") ? "data:image/jpeg;base64," + Convert.ToBase64String(bytes)
+                    res[id] = TraceResources.ImageType(bytes) is string type ? "data:" + type + ";base64," + Convert.ToBase64String(bytes)
                         : Encoding.UTF8.GetString(bytes);
                 }
 
@@ -71,7 +86,14 @@ namespace WinTrace
             {
                 var bytes = resource(p.File);
                 if (bytes == null) continue;
-                if (embedPlaywrightTraces)
+                if (playwright == HtmlPlaywrightTrace.FromTraceZip && traceZipName != null)
+                {
+                    p.InTraceZip = traceZipName;
+                    p.Embedded = null;
+                    p.Src = null;
+                    continue;
+                }
+                if (playwright == HtmlPlaywrightTrace.Embed)
                 {
                     res[p.File] = Convert.ToBase64String(bytes);
                     p.Embedded = p.File;
@@ -84,6 +106,17 @@ namespace WinTrace
                 p.Src = Uri.EscapeUriString(stem + "_files/" + Path.GetFileName(p.File));
                 written.Add(dest);
             }
+            // Step images that are frames of a Playwright trace embedded above: the viewer reads them from it
+            // ("zipref:offset:length:type:container") instead of a second base64 copy.
+            var embeddedTraces = meta.PlaywrightTraces.Where(p => p.Embedded != null).ToDictionary(p => p.File, p => resource(p.File));
+            foreach (var id in res.Keys.ToList())
+            {
+                if (TraceResources.Container(id) is not string container || !embeddedTraces.TryGetValue(container, out var zipBytes) || zipBytes == null) continue;
+                var frame = res[id];
+                var type = frame.StartsWith("data:", StringComparison.Ordinal) ? frame.Substring(5, frame.IndexOf(';') - 5) : null;
+                if (type != null && TraceResources.StoredEntry(zipBytes, id.Substring(container.Length + 1)) is (int at, int length))
+                    res[id] = $"zipref:{at}:{length}:{type}:{container}";
+            }
             var warnings = TraceAnalysis.EnvironmentWarnings(meta);
             var framework = TraceAnalysis.FrameworkLabel(meta, evs);
             var diagnosis = TraceAnalysis.IsFailed(meta, evs) || meta.Outcome == "aborted" ? TraceAnalysis.Diagnose(meta, evs, resource) : null;
@@ -92,7 +125,7 @@ namespace WinTrace
                 meta, events = evs, resources = res, warnings, framework,
                 diagnosis = diagnosis == null ? null : new { diagnosis.Cause, diagnosis.Confidence, diagnosis.Summary, diagnosis.Fix, diagnosis.StepSeq }
             }, opts)
-                .Replace("</", "<\\/");
+                .Replace("</", "<\\/").Replace("<!--", "\\u003C!--");
 
             string template;
             using (var s = typeof(TraceHtmlExporter).GetTypeInfo().Assembly.GetManifestResourceStream("viewer.html")!)
