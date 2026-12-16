@@ -15,6 +15,10 @@ namespace WinTrace
     /// // NUnit
     /// _trace.Finish(TestContext.CurrentContext.Result.Outcome.Status == TestStatus.Failed, p => TestContext.AddTestAttachment(p));
     /// </code>
+    /// A session started inside a step of another trace in the same process (this project's code called from another
+    /// project's test step) is a child: it records into that trace, tagged with <see cref="TraceOptions.Component"/>, and writes no
+    /// files of its own (see <see cref="IsChild"/>). In a process started with
+    /// <see cref="TraceRecorder.ChildProcessEnvironment"/>, it saves its trace for the parent to import.
     /// </summary>
     public sealed class TraceSession
     {
@@ -66,7 +70,18 @@ namespace WinTrace
             OutputDir = outputDir;
             options ??= new TraceOptions();
             if (string.IsNullOrEmpty(options.Title) || options.Title == "WinTrace") options.Title = testName;
+            var parent = options.JoinParentTrace ? TraceRecorder.ParentForNewSession() : null;
             Recorder = new TraceRecorder(source, options);
+            if (parent != null) Recorder.AttachToParent(parent);
+            else if (Environment.GetEnvironmentVariable(ChildTraces.DirectoryVariable) is string childDir && childDir.Trim().Length > 0)
+            {
+                // Started by a parent test as a separate process: save here, whatever the outcome, for it to import.
+                _childDirectory = childDir.Trim();
+                OutputDir = _childDirectory;
+                var step = Environment.GetEnvironmentVariable(ChildTraces.ParentStepVariable);
+                Recorder.SetParentProcess(Environment.GetEnvironmentVariable(ChildTraces.ParentTraceVariable),
+                    int.TryParse(step, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var n) ? n : (int?)null);
+            }
             TraceRecorder.Current = Recorder;
             _stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
             // Two sessions of one test in the same second (data rows, retries) must not share files: number the later ones.
@@ -76,8 +91,17 @@ namespace WinTrace
                 for (var n = 2; n < 1000 && NameTaken(); n++) _name = baseName + "-" + n;
                 Claimed.Add(Path.Combine(Path.GetFullPath(OutputDir), $"{_name}_{_stamp}"));
             }
-            if (LiveRecordingDefault) Recorder.WriteLiveTo(LiveDirectory);
+            if (LiveRecordingDefault && !IsChild) Recorder.WriteLiveTo(LiveDirectory);
         }
+
+        readonly string? _childDirectory;
+
+        /// <summary>
+        /// True when this session joined another test's trace in this process: its steps go into that trace (tagged with
+        /// <see cref="TraceOptions.Component"/>, under the step running when it started), <see cref="Finish(bool, Action{string}, string)"/>
+        /// writes nothing and returns no files, and <see cref="StartVideo"/> does nothing (the parent's video covers it).
+        /// </summary>
+        public bool IsChild => Recorder.IsChild;
 
         public TraceRecorder Recorder { get; }
         public string OutputDir { get; }
@@ -126,7 +150,7 @@ namespace WinTrace
         /// <summary>Record the desktop with ffmpeg for this test. The file is kept only if the trace is saved.</summary>
         public void StartVideo(string ffmpegPath = "ffmpeg", int fps = 10)
         {
-            if (_video != null) return;
+            if (_video != null || IsChild) return;
             _videoPath = Path.Combine(OutputDir, $"{_name}_{_stamp}.mp4");
             _video = FfmpegScreenRecorder.Start(_videoPath, ffmpegPath, fps);
         }
@@ -143,6 +167,12 @@ namespace WinTrace
         /// </summary>
         public IReadOnlyList<string> Finish(bool testFailed, Action<string>? attach, string? failureMessage)
         {
+            if (IsChild)
+            {
+                Recorder.SetOutcome(testFailed, testFailed ? failureMessage : null);
+                Recorder.EndChild();
+                return Array.Empty<string>();
+            }
             TraceRecorder.ClearCurrent(Recorder);
             Recorder.SetOutcome(testFailed, testFailed ? failureMessage : null);
             var failed = testFailed;
@@ -154,7 +184,13 @@ namespace WinTrace
             }
 
             var written = new List<string>();
-            if (!SaveOnlyOnFailure || failed || (SaveRecoveredErrors && Recorder.HasErrors))
+            if (_childDirectory != null)
+            {
+                // The parent imports the zip; it makes its own report.
+                written.Add(Recorder.Save(Path.Combine(OutputDir, $"{_name}_{_stamp}{(failed ? "_failed" : "")}.zip")));
+                foreach (var f in written) attach?.Invoke(f);
+            }
+            else if (!SaveOnlyOnFailure || failed || (SaveRecoveredErrors && Recorder.HasErrors))
             {
                 var stem = Path.Combine(OutputDir, $"{_name}_{_stamp}{(failed ? "_failed" : "")}");
                 var zip = Recorder.Save(stem + ".zip");

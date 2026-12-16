@@ -43,6 +43,48 @@ namespace WinTrace
         /// The viewer's "Hide noise" hides these unless they are part of the test's failure.
         /// </summary>
         public bool? Minor { get; set; }
+        /// <summary>
+        /// The step this one ran inside (a step started in another step's body), when known. Lets viewers show steps as a
+        /// tree and tells which step of a parent test ran a child trace's steps.
+        /// </summary>
+        public int? ParentSeq { get; set; }
+        /// <summary>
+        /// The project or library a step comes from when it was recorded by a child trace (another project's code called
+        /// by this test, in process or as a separate process); null for this test's own steps. See
+        /// <see cref="TraceOptions.Component"/> and <see cref="ChildTraceRef"/>.
+        /// </summary>
+        public string? Component { get; set; }
+    }
+
+    /// <summary>
+    /// A trace recorded by another project's code while this test ran (a child trace), joined into this one: its steps
+    /// are in the timeline tagged with <see cref="Component"/>, under the step that ran it.
+    /// </summary>
+    public sealed class ChildTraceRef
+    {
+        /// <summary>The project or library that recorded it (<see cref="TraceOptions.Component"/>, else its title).</summary>
+        public string Component { get; set; } = "";
+        /// <summary>The child trace's own title (usually its test or scenario name).</summary>
+        public string Title { get; set; } = "";
+        /// <summary>The child's own outcome ("passed", "failed"...), when it reported one.</summary>
+        public string? Outcome { get; set; }
+        /// <summary>The failure message the child reported, if any.</summary>
+        public string? FailureMessage { get; set; }
+        public string? TraceId { get; set; }
+        /// <summary>The step of this trace that ran the child, when known.</summary>
+        public int? ParentSeq { get; set; }
+        /// <summary>Seq of the child's first and last event in this trace.</summary>
+        public int FirstSeq { get; set; }
+        public int LastSeq { get; set; }
+        /// <summary>Steps (not logs) and step errors the child recorded.</summary>
+        public int Steps { get; set; }
+        public int Errors { get; set; }
+        public DateTimeOffset Started { get; set; }
+        public DateTimeOffset? Stopped { get; set; }
+        /// <summary>The file it was imported from; null when it was recorded in this process.</summary>
+        public string? File { get; set; }
+        /// <summary>The child's test context (<see cref="TraceRecorder.SetContext"/>).</summary>
+        public Dictionary<string, string> Context { get; set; } = new Dictionary<string, string>();
     }
 
     /// <summary>What to capture for one step, overriding <see cref="TraceOptions"/>.</summary>
@@ -78,6 +120,8 @@ namespace WinTrace
         public string File { get; set; } = "";
         /// <summary>Playwright version that wrote it, when known.</summary>
         public string? PlaywrightVersion { get; set; }
+        /// <summary>The title given when its tracing started, if any.</summary>
+        public string? Title { get; set; }
         /// <summary>Number of web actions imported from it.</summary>
         public int Actions { get; set; }
         /// <summary>Screencast frames kept in it (see <see cref="PlaywrightScreencast"/>).</summary>
@@ -126,6 +170,16 @@ namespace WinTrace
     {
         public int FormatVersion { get; set; } = 1;
         public string Title { get; set; } = "";
+        /// <summary>A unique id for this trace (new for each recorder); child traces point to it with <see cref="ParentTraceId"/>.</summary>
+        public string? TraceId { get; set; }
+        /// <summary>The project this trace was recorded by, from <see cref="TraceOptions.Component"/>; null when not set.</summary>
+        public string? Component { get; set; }
+        /// <summary>For a child trace written by a separate process: the trace that started it.</summary>
+        public string? ParentTraceId { get; set; }
+        /// <summary>For a child trace written by a separate process: the parent's step that started the process, when known.</summary>
+        public int? ParentStepSeq { get; set; }
+        /// <summary>Child traces joined into this one (see <see cref="ChildTraceRef"/>).</summary>
+        public List<ChildTraceRef> Children { get; set; } = new List<ChildTraceRef>();
         public string Framework { get; set; } = "";
         public DateTimeOffset Started { get; set; }
         public DateTimeOffset? Stopped { get; set; }
@@ -193,6 +247,18 @@ namespace WinTrace
         /// <see cref="WinTrace.PlaywrightScreencast.StepFrames"/>: the ones steps use, plus one every 2 seconds).
         /// </summary>
         public PlaywrightScreencast PlaywrightScreencast { get; set; } = PlaywrightScreencast.StepFrames;
+        /// <summary>
+        /// The name of the project or library recording this trace (e.g. "Billing"). When its traces run inside another
+        /// project's test, as child traces, their steps are tagged with it in the parent's trace. Default null (the title
+        /// is used for child traces).
+        /// </summary>
+        public string? Component { get; set; }
+        /// <summary>
+        /// When a <see cref="TraceSession"/> starts inside a step of another trace in the same process (this project's code
+        /// called from another project's test step), record into that trace as a child (default true) instead of writing
+        /// a trace of its own.
+        /// </summary>
+        public bool JoinParentTrace { get; set; } = true;
     }
 
     /// <summary>

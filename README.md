@@ -85,6 +85,15 @@ Playwright trace kept whole to open in Playwright's viewer (DOM snapshots, netwo
 `_trace.Recorder.ImportPlaywrightTrace(path)` in the test, or `wintrace merge` afterwards.
 See [Combining with Playwright](https://github.com/TugaInVegas/WinTrace/blob/main/docs/playwright.md).
 
+## Tests that call other projects
+
+When a test calls another project's code (a shared library of steps, a package that runs a web scenario, a helper
+process), its trace can join yours under the step that ran it: one timeline, nested steps with a badge per project,
+and a diagnosis that points at the step that really failed. A WinTrace session started inside a step joins on its
+own; another process or saved files (WinTrace zips, per-step Playwright `trace.zip` files) join with
+`ImportChildTraces(folder)` or `wintrace merge --as-children`. See
+[Traces across projects](https://github.com/TugaInVegas/WinTrace/blob/main/docs/child-traces.md).
+
 ## Using an AI coding agent?
 
 WinTrace is built to be added and used by coding agents (Claude Code, Copilot, Cursor, Codex...). Ask yours:
@@ -129,6 +138,7 @@ What agents get:
 | [Configuration](https://github.com/TugaInVegas/WinTrace/blob/main/docs/configuration.md) | `TraceOptions`, `TraceSession`, trace size, video, privacy and performance tuning |
 | [Run report](https://github.com/TugaInVegas/WinTrace/blob/main/docs/run-report.md) | Summarize a run: failures by cause, new / recurring / intermittent, comparison with the last passing run, Azure DevOps summary |
 | [Combining with Playwright](https://github.com/TugaInVegas/WinTrace/blob/main/docs/playwright.md) | Merge Playwright traces into WinTrace traces, keep the originals for Playwright's viewer |
+| [Traces across projects](https://github.com/TugaInVegas/WinTrace/blob/main/docs/child-traces.md) | Join the traces of code your tests call (other libraries, processes, Playwright runs) under the step that ran it |
 | [Writing an adapter](https://github.com/TugaInVegas/WinTrace/blob/main/docs/adapters.md) | Support another tool (e.g. FlaUI) in two methods |
 | [API stability](https://github.com/TugaInVegas/WinTrace/blob/main/docs/stability.md) | What will not change before 1.0, and how versions are numbered |
 | [Trace format](https://github.com/TugaInVegas/WinTrace/blob/main/docs/trace-format.md) | What is inside `trace.zip`, for tools that read it |

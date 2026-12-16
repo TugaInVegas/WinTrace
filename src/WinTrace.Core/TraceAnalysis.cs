@@ -117,6 +117,13 @@ namespace WinTrace
             return fw;
         }
 
+        /// <summary>
+        /// Where a step comes from, as a prefix for step lines: "[web] " for a Playwright step, "[Billing] " for a step of a
+        /// child trace (<see cref="TraceEvent.Component"/>), "[Billing, web] " for both, else "".
+        /// </summary>
+        public static string Tag(TraceEvent e) =>
+            e.Component == null ? (e.Origin == "web" ? "[web] " : "") : "[" + e.Component + (e.Origin == "web" ? ", web" : "") + "] ";
+
         /// <summary>Step errors that are not the same failure propagating out of a nested step (no <c>CauseSeq</c>).</summary>
         public static IReadOnlyList<TraceEvent> StepErrors(IEnumerable<TraceEvent> events) =>
             events.Where(e => e.Kind == "error" && e.CauseSeq == null).OrderBy(e => e.Seq).ToList();

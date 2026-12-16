@@ -32,6 +32,8 @@ namespace WinTrace
         public string? StepName { get; set; }
         public string? Target { get; set; }
         public string? Group { get; set; }
+        /// <summary>The child trace's component the step comes from (<see cref="TraceEvent.Component"/>), if any.</summary>
+        public string? Component { get; set; }
         /// <summary>Where the test code issued the step (innermost user frame first), when recorded.</summary>
         public string? Location { get; set; }
         /// <summary>The exception type, such as NoSuchElementException, when it can be read from the error.</summary>
@@ -61,7 +63,7 @@ namespace WinTrace
             var head = Outcome.ToUpperInvariant();
             if (StepSeq is int seq)
             {
-                head += $"  step #{seq} {StepName}{(Target != null ? " " + Target : "")}";
+                head += $"  step #{seq} {(Component != null ? "[" + Component + "] " : "")}{StepName}{(Target != null ? " " + Target : "")}";
                 if (Group != null) head += $"  (group: {Group})";
             }
             sb.AppendLine(head);
@@ -155,7 +157,7 @@ namespace WinTrace
 
             var detailFrom = step.CauseSeq is int c ? events.FirstOrDefault(e => e.Seq == c) ?? step : step;
             var captured = CaptureFor(step, events);
-            d.StepSeq = step.Seq; d.StepName = step.Name; d.Target = step.Target; d.Group = step.Group;
+            d.StepSeq = step.Seq; d.StepName = step.Name; d.Target = step.Target; d.Group = step.Group; d.Component = step.Component;
             d.Location = detailFrom.Location ?? step.Location;
             if (captured != step) d.CapturedBySeq = captured.Seq;
             d.Screenshot = captured.ScreenshotAfter ?? captured.ScreenshotBefore;
@@ -179,7 +181,7 @@ namespace WinTrace
             var marks = new Dictionary<UiElement, string>();
             // Other steps had screenshots or UI trees but this failure has none: the driver could not take them.
             var noCapture = step.Origin != "web" && !outside && captured.ScreenshotAfter == null && captured.ScreenshotBefore == null && captured.Snapshot == null
-                && events.Any(e => e.Origin != "web" && (e.ScreenshotAfter != null || e.Snapshot != null));
+                && events.Any(e => e.Origin != "web" && e.Component == step.Component && (e.ScreenshotAfter != null || e.Snapshot != null));
 
             // Facts worth a line whatever the cause.
             var blocking = EnvironmentWarnings(meta).Where(w => w.Contains("lock screen") || w.Contains("non-interactive")).ToList();
@@ -190,6 +192,13 @@ namespace WinTrace
             if (otherWindows.Count > 0)
                 d.Evidence.Add($"{otherWindows.Count} other window(s) of the app open: " + string.Join(", ", otherWindows.Take(3).Select(w => "\"" + Cut(w.Name ?? "", 40) + "\"")));
             foreach (var w in otherWindows) marks[w] = "<- other window of the app";
+            if (step.Component != null)
+                d.Evidence.Add($"the step is in the child trace of {step.Component}" + (meta.Children.FirstOrDefault(c => c.Component == step.Component
+                    && step.Seq >= c.FirstSeq && step.Seq <= c.LastSeq) is ChildTraceRef cr ? $" (\"{Cut(cr.Title, 60)}\"" + (cr.ParentSeq is int runBy ? $", run by step #{runBy})" : ")") : ""));
+            // A child trace that failed outside its steps (an assertion) under this step: its message explains the error.
+            foreach (var ch in meta.Children.Where(c => c.Outcome == "failed" && c.FailureMessage != null && c.Errors == 0
+                         && (c.ParentSeq == step.Seq || (step.CauseSeq is int cs && c.ParentSeq == cs))).Take(1))
+                d.Evidence.Add($"the child trace of {ch.Component} failed: " + Cut(FirstLine(ch.FailureMessage)!, 160));
             if (noCapture) d.Evidence.Add("no screenshot or UI tree could be taken at the failure, though earlier steps have them");
             // Browser errors and failed requests just before a failure often explain it.
             foreach (var log in events.Where(e => e.Kind == "log" && e.Origin == "web" && e.Seq < step.Seq
@@ -228,7 +237,8 @@ namespace WinTrace
             }
             else if (step.Origin == "web")
             {
-                var pw = meta.PlaywrightTraces.FirstOrDefault()?.File;
+                var pw = step.Diagnostics != null && step.Diagnostics.TryGetValue(PlaywrightTrace.TraceFileKey, out var file) ? file
+                    : meta.PlaywrightTraces.FirstOrDefault()?.File;
                 Set("web-step", "medium", $"The web step #{step.Seq} {step.Name} failed in the Playwright part of the test.",
                     "Read the error; for the DOM, network and console open the Playwright trace" + (pw != null ? $" ({pw} in the zip) with npx playwright show-trace." : "."));
             }

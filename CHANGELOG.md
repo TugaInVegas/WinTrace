@@ -1,5 +1,36 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- Child traces ([docs/child-traces.md](docs/child-traces.md)): the traces of code a test calls in other projects join
+  the test's trace under the step that ran them, so one trace and one diagnosis cover the whole run.
+  - A `TraceSession` started inside a step of another trace in the same process joins it as a child, writes no files
+    and restores `TraceRecorder.Current` when it finishes; its failure is the step's failure (`causeSeq`).
+    `TraceOptions.JoinParentTrace = false` keeps it separate.
+  - `TraceOptions.Component` and `TraceRecorder.Component(name)` tag steps with the project they come from.
+  - Child processes: `TraceRecorder.ChildProcessEnvironment(dir)` (`WINTRACE_CHILD_DIR`, `WINTRACE_PARENT_TRACE`,
+    `WINTRACE_PARENT_STEP`); a session in the child process saves its zip there, passed or failed.
+  - `TraceRecorder.ImportChildTraces(dir, component)` and `ImportChildTrace(file, component)`: WinTrace zips each join
+    as a child; Playwright traces in a folder (such as one `trace.zip` per scenario step) join as one child with a step
+    per trace, named by its title or folder. `ChildTraces.Merge` in Core and
+    `wintrace merge <parent> <child>... --as-children [--component <name>]` do the same afterwards.
+  - `TraceRecorder.StartStep(...)` returns a step that a callback ends (`Complete`, `Fail(message)`, `Dispose`), for
+    runners that report "step started" and "step finished"; `TraceRecorder.CurrentStepSeq`.
+- Trace format: events have `parentSeq` (the step they ran in, also for nested `Step` calls) and `component`;
+  `trace.json` has `traceId`, `component`, `parentTraceId`, `parentStepSeq` and `children[]`; Playwright traces
+  have a `title`. A failed web action names its Playwright trace in `diagnostics["playwright trace"]`.
+- Viewer: nested steps fold under the step that ran them, a coloured badge and timeline stripe per component, a
+  component filter, *From X (child trace ...)* and *Inside #N* on the step, child traces in Trace info, and the
+  Playwright viewer dialog offers the selected step's trace first.
+- `diagnose`, `inspect`, `summary`, the `.md` and the run report show a step's component (`[Billing] click`) and the
+  child trace it came from; the JSON has `component`, `parentSeq` and `children[]`. A run report counts a child
+  trace saved next to its parent once.
+
+### Fixed
+- `wintrace merge --screencast all` no longer reads `all` as a file name.
+- The web-step diagnosis names the Playwright trace that holds the failed action when a trace has several.
+
 ## 0.10.0
 
 ### Added

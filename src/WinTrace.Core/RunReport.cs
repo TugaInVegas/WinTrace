@@ -142,13 +142,18 @@ namespace WinTrace
 
             // Several traces of one test in a run (e.g. retries): keep the newest.
             var latest = new Dictionary<string, (LoadedTrace trace, string path)>(StringComparer.OrdinalIgnoreCase);
+            var read = new List<(LoadedTrace trace, string path)>();
             foreach (var path in tracePaths.OrderBy(p => File.GetLastWriteTimeUtc(p)))
             {
-                LoadedTrace t;
-                try { t = TraceReader.ReadSummary(path); }
-                catch (Exception ex) when (ex is InvalidDataException || ex is IOException || ex is System.Text.Json.JsonException) { continue; }
-                latest[t.Meta.Title] = (t, path);
+                try { read.Add((TraceReader.ReadSummary(path), path)); }
+                catch (Exception ex) when (ex is InvalidDataException || ex is IOException || ex is System.Text.Json.JsonException) { }
             }
+            // Traces a child process saved for its parent are counted in the parent's trace: left out when that trace is
+            // in the run, or when they passed (the parent passed too and kept no trace).
+            var ids = new HashSet<string>(read.Select(r => r.trace.Meta.TraceId).Where(id => id != null)!);
+            foreach (var (t, path) in read)
+                if (t.Meta.ParentTraceId == null || (!ids.Contains(t.Meta.ParentTraceId) && t.Meta.Outcome == "failed"))
+                    latest[t.Meta.Title] = (t, path);
 
             foreach (var path in tracePaths.Distinct(StringComparer.OrdinalIgnoreCase))
             {
@@ -255,10 +260,10 @@ namespace WinTrace
             }
             else if (step != null)
             {
-                entry.FailingStep = (step.Origin == "web" ? "[web] " : "") + step.Name + (step.Target != null ? " " + step.Target : "");
+                entry.FailingStep = TraceAnalysis.Tag(step) + step.Name + (step.Target != null ? " " + step.Target : "");
                 entry.Error = step.Error;
                 entry.Location = step.Location;
-                entry.Signature = $"{step.Origin}|{step.Name}|{step.Target}|{Normalize(step.Error)}";
+                entry.Signature = $"{step.Component}|{step.Origin}|{step.Name}|{step.Target}|{Normalize(step.Error)}";
             }
             return entry;
         }
@@ -267,8 +272,8 @@ namespace WinTrace
         static List<TraceEvent> Comparable(IEnumerable<TraceEvent> events) =>
             events.Where(e => e.Kind != "log" && e.Minor != true && e.CauseSeq == null).OrderBy(e => e.Seq).ToList();
 
-        static string Key(TraceEvent e) => $"{e.Origin}|{e.Group}|{e.Name}|{e.Target}";
-        static string Label(TraceEvent e) => $"#{e.Seq} {(e.Origin == "web" ? "[web] " : "")}{e.Name}{(e.Target != null ? " " + e.Target : "")}";
+        static string Key(TraceEvent e) => $"{e.Component}|{e.Origin}|{e.Group}|{e.Name}|{e.Target}";
+        static string Label(TraceEvent e) => $"#{e.Seq} {TraceAnalysis.Tag(e)}{e.Name}{(e.Target != null ? " " + e.Target : "")}";
         static string Secs(double ms) => (ms / 1000).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " s";
 
         /// <summary>Compares a test with its last passing run: first divergent step (failed tests) and steps that got slower.</summary>

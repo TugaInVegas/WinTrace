@@ -17,6 +17,8 @@ namespace WinTrace
         /// <summary>Screencast frames used as step screenshots, keyed like other WinTrace resources.</summary>
         public Dictionary<string, byte[]> Resources { get; } = new Dictionary<string, byte[]>();
         public string? PlaywrightVersion { get; set; }
+        /// <summary>The title given when tracing started (<c>Tracing.StartAsync(new() { Title = ... })</c>), if any.</summary>
+        public string? Title { get; set; }
         public int Actions { get; set; }
         /// <summary>Every screencast frame in the trace: the .trace file it is listed in, its time and its zip entry.</summary>
         public List<(string TraceFile, double Time, string Entry)> Frames { get; } = new List<(string, double, string)>();
@@ -92,12 +94,20 @@ namespace WinTrace
         /// every 2 seconds for the filmstrip; DOM snapshots, network and console stay whole.
         /// </summary>
         public static PlaywrightTraceRef Merge(TraceMetadata meta, List<TraceEvent> events, IDictionary<string, byte[]> resources,
-            string playwrightZip, ISet<string>? redact, PlaywrightScreencast screencast)
+            string playwrightZip, ISet<string>? redact, PlaywrightScreencast screencast) =>
+            Merge(meta, events, resources, playwrightZip, redact, screencast, null);
+
+        /// <summary>Key of <see cref="TraceEvent.Diagnostics"/> naming the Playwright trace (in the zip) a failed web action is in.</summary>
+        public const string TraceFileKey = "playwright trace";
+
+        internal static PlaywrightTraceRef Merge(TraceMetadata meta, List<TraceEvent> events, IDictionary<string, byte[]> resources,
+            string playwrightZip, ISet<string>? redact, PlaywrightScreencast screencast, string? storedName)
         {
             var bytes = File.ReadAllBytes(playwrightZip);
-            var name = "playwright/" + Path.GetFileName(playwrightZip);
+            storedName ??= Path.GetFileName(playwrightZip);
+            var name = "playwright/" + storedName;
             for (var i = 2; meta.PlaywrightTraces.Any(p => p.File == name); i++)
-                name = "playwright/" + Path.GetFileNameWithoutExtension(playwrightZip) + "-" + i + Path.GetExtension(playwrightZip);
+                name = "playwright/" + Path.GetFileNameWithoutExtension(storedName) + "-" + i + Path.GetExtension(storedName);
             var reference = new PlaywrightTraceRef { File = name };
             resources[name] = bytes;
             meta.PlaywrightTraces.Add(reference);
@@ -107,6 +117,7 @@ namespace WinTrace
             using (var zip = new ZipArchive(ms, ZipArchiveMode.Read))
                 import = Read(zip, redact, name);
             reference.PlaywrightVersion = import.PlaywrightVersion;
+            reference.Title = import.Title;
             reference.Actions = import.Actions;
             reference.Frames = import.Frames.Count;
             if (screencast == PlaywrightScreencast.StepFrames)
@@ -120,6 +131,9 @@ namespace WinTrace
                 }
             }
             foreach (var kv in import.Resources) resources[kv.Key] = kv.Value;
+            // With several Playwright traces in one trace, say which one holds a failed action.
+            foreach (var e in import.Events)
+                if (e.Kind == "error" && e.Origin == "web") (e.Diagnostics ??= new Dictionary<string, string>())[TraceFileKey] = name;
             // Keep offsets positive when the browser part started before the WinTrace session.
             if (import.Events.Count > 0)
             {
@@ -138,8 +152,7 @@ namespace WinTrace
                 if (!import.Events.Contains(ordered[i])) renumber[ordered[i].Seq] = i + 1;
                 ordered[i].Seq = i + 1;
             }
-            foreach (var e in ordered)
-                if (e.CauseSeq is int c && renumber.TryGetValue(c, out var n)) e.CauseSeq = n;
+            ChildTraces.Remap(meta, ordered, renumber, alreadyRenumbered: true);
             events.Clear();
             events.AddRange(ordered);
             return reference;
@@ -233,6 +246,7 @@ namespace WinTrace
                         wallTime = Num(d, "wallTime") ?? 0;
                         monotonicTime = Num(d, "monotonicTime") ?? 0;
                         result.PlaywrightVersion ??= Str(d, "playwrightVersion");
+                        result.Title ??= Str(d, "title");
                         break;
                     case "before":
                     {

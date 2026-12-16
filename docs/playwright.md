@@ -53,6 +53,13 @@ screencast frames are left out as when recording; `--screencast all` keeps them.
 Playwright-only trace gives web-only tests the same Markdown report and `wintrace inspect`/`list` support, which
 is handy for AI agents.
 
+## Playwright traces saved by another runner
+
+When a library or package runs a web scenario for your test and saves one Playwright `trace.zip` per step (a folder
+per step), import the whole run folder with `rec.ImportChildTraces(folder, "Web shop")`: the traces become one child
+trace with a step per Playwright trace, under the step that called the library. See
+[Traces across projects](child-traces.md#files-saved-by-another-tool-playwright-traces).
+
 ## Opening the original in Playwright's viewer
 
 In the WinTrace viewer, click **Playwright trace** (header) or **Open in Playwright Trace Viewer** on a web step:

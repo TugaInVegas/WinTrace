@@ -63,6 +63,15 @@ Playwright trace for Playwright's viewer. Afterwards: `wintrace merge <wintrace.
 `wintrace merge <playwright.zip>` for a web-only test. Only the screencast frames steps use are kept
 (`TraceOptions.PlaywrightScreencast = All` or `merge --screencast all` keeps all).
 
+## Tests that call other projects (child traces)
+
+A `TraceSession` started inside a step of another trace (same process) joins it as a child: its steps go under that
+step, tagged with `TraceOptions.Component`. Child processes: `rec.ChildProcessEnvironment(dir)` for the process,
+then `rec.ImportChildTraces(dir)`. Saved files (WinTrace zips, per-step Playwright `trace.zip` folders):
+`rec.ImportChildTraces(folder, "Name")`; afterwards `wintrace merge <parent.zip> <child.zip>... --as-children`. Steps
+from a child show as `[Name] step`; `diagnose` says which child failed and the step that ran it, so fix it there.
+Callback-driven runners: `rec.StartStep(name)` ... `.Complete()` / `.Fail(message)`. Docs: docs/child-traces.md.
+
 ## Other commands
 
 - `wintrace summary <trace|folder>`: every step, exit code 1 if the test failed.
@@ -80,6 +89,7 @@ Playwright trace for Playwright's viewer. Afterwards: `wintrace merge <wintrace.
 - [Combining with Playwright](https://raw.githubusercontent.com/TugaInVegas/WinTrace/main/docs/playwright.md): one timeline for web + desktop tests.
 - [API stability](https://raw.githubusercontent.com/TugaInVegas/WinTrace/main/docs/stability.md): what will not change before 1.0.
 - [Trace format](https://raw.githubusercontent.com/TugaInVegas/WinTrace/main/docs/trace-format.md): contents of trace.zip.
+- [Traces across projects](https://raw.githubusercontent.com/TugaInVegas/WinTrace/main/docs/child-traces.md): join the traces of libraries, processes and Playwright runs a test calls.
 - [Troubleshooting](https://raw.githubusercontent.com/TugaInVegas/WinTrace/main/docs/troubleshooting.md)
 
 ## Optional
